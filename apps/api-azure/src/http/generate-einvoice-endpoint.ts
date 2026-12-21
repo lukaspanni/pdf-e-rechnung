@@ -93,7 +93,7 @@ export async function handleGenerateEInvoiceForm(
       })
     }
     logger.error('Unhandled invoice generation error', {
-      error: error instanceof Error ? error.message : 'Unknown failure',
+      diagnostic: 'Unexpected endpoint error',
     })
     return json(500, {
       error: {
