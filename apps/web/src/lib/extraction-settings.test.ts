@@ -1,16 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import {
   loadExtractionSettings,
+  loadExtractionSettingsState,
+  normalizeSellerProfile,
   saveExtractionSettings,
   validateInvoiceNumberPatterns,
+  validateSellerProfile,
 } from './extraction-settings'
 
 function storageStub(initial?: string) {
-  let value = initial ?? null
+  const values = new Map<string, string>()
+  if (initial !== undefined) values.set('pdf-e-rechnung.settings.v1', initial)
   return {
-    getItem: () => value,
-    setItem: (_key: string, next: string) => {
-      value = next
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, next: string) => {
+      values.set(key, next)
     },
   }
 }
@@ -34,7 +38,10 @@ describe('extraction settings', () => {
 
     saveExtractionSettings(settings, storage)
 
-    expect(loadExtractionSettings(storage)).toEqual(settings)
+    expect(loadExtractionSettings(storage)).toEqual({
+      ...settings,
+      sellerProfile: {},
+    })
   })
 
   it('falls back to defaults for malformed saved data', () => {
@@ -54,5 +61,114 @@ describe('extraction settings', () => {
       'Ungültiger regulärer Ausdruck.',
       null,
     ])
+  })
+
+  it('migrates v1 patterns without deleting v1 and round trips a normalized profile', () => {
+    const storage = storageStub('{"invoiceNumberPatterns":["INV-\\\\d+"]}')
+    const migrated = loadExtractionSettings(storage)
+    expect(migrated.invoiceNumberPatterns).toEqual(['INV-\\d+'])
+    expect(migrated.sellerProfile).toBeUndefined()
+    expect(
+      saveExtractionSettings(
+        {
+          ...migrated,
+          sellerProfile: {
+            name: ' Synthetic ',
+            countryCode: 'de',
+            iban: 'de89 3704 0044 0532 0130 00',
+            bic: 'cobadeffxxx',
+          },
+        },
+        storage,
+      ),
+    ).toBeNull()
+    expect(storage.getItem('pdf-e-rechnung.settings.v1')).not.toBeNull()
+    expect(loadExtractionSettings(storage).sellerProfile).toEqual({
+      name: 'Synthetic',
+      countryCode: 'DE',
+      iban: 'DE89370400440532013000',
+      bic: 'COBADEFFXXX',
+    })
+    expect(
+      saveExtractionSettings({ ...migrated, sellerProfile: {} }, storage),
+    ).toBeNull()
+    expect(loadExtractionSettings(storage)).toEqual({
+      ...migrated,
+      sellerProfile: {},
+    })
+  })
+
+  it.each([
+    '{',
+    '{"version":3,"invoiceNumberPatterns":[]}',
+    '{"version":2,"invoiceNumberPatterns":[],"sellerProfile":{"iban":42}}',
+  ])('never overwrites corrupt or unknown v2', (v2) => {
+    const values = new Map([
+      ['pdf-e-rechnung.settings.v1', '{"invoiceNumberPatterns":["legacy"]}'],
+      ['pdf-e-rechnung.settings.v2', v2],
+    ])
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+    }
+    const loaded = loadExtractionSettingsState(storage)
+    expect(loaded.settings.invoiceNumberPatterns).toEqual(['legacy'])
+    expect(loaded.problem).toMatch(/nicht überschrieben/)
+    expect(
+      saveExtractionSettings(
+        {
+          invoiceNumberPatterns: [],
+          sellerProfile: { name: 'Synthetic secret' },
+        },
+        storage,
+      ),
+    ).toMatch(/nicht überschrieben/)
+    expect(values.get('pdf-e-rechnung.settings.v2')).toBe(v2)
+  })
+
+  it('reports inaccessible and quota-failed storage without leaking profile values', () => {
+    const secret = 'Synthetic secret'
+    const unavailable = {
+      getItem: () => {
+        throw new Error(secret)
+      },
+    }
+    expect(loadExtractionSettingsState(unavailable).problem).not.toContain(
+      secret,
+    )
+    const full = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error(secret)
+      },
+    }
+    expect(
+      saveExtractionSettings(
+        { invoiceNumberPatterns: [], sellerProfile: { name: secret } },
+        full,
+      ),
+    ).not.toContain(secret)
+  })
+
+  it('normalizes safe syntax and validates optional country, IBAN and BIC', () => {
+    expect(
+      normalizeSellerProfile({
+        countryCode: ' de ',
+        iban: 'de89 3704 0044 0532 0130 00',
+        bic: 'cobadeff',
+        name: '  X  ',
+      }),
+    ).toEqual({
+      countryCode: 'DE',
+      iban: 'DE89370400440532013000',
+      bic: 'COBADEFF',
+      name: 'X',
+    })
+    expect(
+      Object.keys(
+        validateSellerProfile({ countryCode: 'D', iban: 'no', bic: 'bad' }),
+      ).sort(),
+    ).toEqual(['bic', 'countryCode', 'iban'])
+    expect(validateSellerProfile({})).toEqual({})
   })
 })

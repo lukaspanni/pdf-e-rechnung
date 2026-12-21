@@ -1,6 +1,8 @@
 import { generateEInvoiceRequestSchema } from '@app/api-contract'
 import {
+  ZugferdRepresentationError,
   ZugferdValidationError,
+  createZugferdXml,
   extractZugferdXml,
   generateZugferdPdf,
   validateZugferdXml,
@@ -58,11 +60,9 @@ export async function generateEInvoice(
         validation.errors,
       )
     }
-    const gross = parsed.data.invoice.grossTotalMinor / 100
-    if (
-      !xml.includes(parsed.data.invoice.number) ||
-      (!xml.includes(String(gross)) && !xml.includes(gross.toFixed(2)))
-    ) {
+    // Compare the entire embedded XML with the deterministic serialization, not
+    // raw substring matches (which fail for escaped text and miss wrong paths).
+    if (xml !== (await createZugferdXml(parsed.data.invoice))) {
       throw new EInvoiceServiceError(
         'VALIDATION_FAILED',
         'Generated invoice values did not survive the PDF round trip.',
@@ -81,10 +81,11 @@ export async function generateEInvoice(
         error.errors,
       )
     }
-    const diagnostic =
-      error instanceof Error ? error.message : 'Unknown failure'
+    if (error instanceof ZugferdRepresentationError)
+      throw new EInvoiceServiceError('VALIDATION_FAILED', error.message)
+    // Third-party error messages can contain invoice or PDF content.
     logger.error('E-invoice generation failed', {
-      diagnostic,
+      diagnostic: 'Unexpected generation error',
     })
     throw new EInvoiceServiceError(
       'GENERATION_FAILED',

@@ -1,7 +1,12 @@
 import { useState } from 'react'
 import { Plus, Settings2, Trash2 } from 'lucide-react'
 import type { ExtractionSettings } from '@/lib/extraction-settings'
-import { validateInvoiceNumberPatterns } from '@/lib/extraction-settings'
+import type { SellerProfile } from '@app/invoice-core'
+import {
+  normalizeSellerProfile,
+  validateInvoiceNumberPatterns,
+  validateSellerProfile,
+} from '@/lib/extraction-settings'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -22,8 +27,14 @@ type SettingsDialogProps = {
 export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
   const [open, setOpen] = useState(false)
   const [patterns, setPatterns] = useState(settings.invoiceNumberPatterns)
+  const [profile, setProfile] = useState<SellerProfile>(
+    settings.sellerProfile ?? {},
+  )
   const errors = validateInvoiceNumberPatterns(patterns)
-  const canSave = errors.every((error) => error === null)
+  const profileErrors = validateSellerProfile(profile)
+  const canSave =
+    errors.every((error) => error === null) &&
+    Object.keys(profileErrors).length === 0
 
   function save() {
     if (!canSave) return
@@ -31,12 +42,16 @@ export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
       invoiceNumberPatterns: patterns
         .map((pattern) => pattern.trim())
         .filter(Boolean),
+      sellerProfile: normalizeSellerProfile(profile),
     })
     setOpen(false)
   }
 
   function handleOpenChange(nextOpen: boolean) {
-    if (nextOpen) setPatterns(settings.invoiceNumberPatterns)
+    if (nextOpen) {
+      setPatterns(settings.invoiceNumberPatterns)
+      setProfile(settings.sellerProfile ?? {})
+    }
     setOpen(nextOpen)
   }
 
@@ -54,7 +69,10 @@ export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
           Einstellungen
         </Button>
       </DialogTrigger>
-      <DialogContent aria-describedby="settings-description">
+      <DialogContent
+        aria-describedby="settings-description"
+        className="max-h-[90dvh] overflow-y-auto"
+      >
         <DialogHeader>
           <DialogTitle>Einstellungen</DialogTitle>
           <DialogDescription id="settings-description">
@@ -140,6 +158,81 @@ export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
               Muster hinzufügen
             </Button>
           </div>
+        </section>
+
+        <section aria-labelledby="seller-profile-heading">
+          <h3 id="seller-profile-heading" className="mb-2 text-sm font-medium">
+            Rechnungssteller und Zahlungskonto
+          </h3>
+          <p className="mb-3 text-sm text-stone-700">
+            Optional. Die Angaben werden unverschlüsselt in diesem Browser bzw.
+            Desktop-Webview gespeichert und sind für andere Nutzer dieses
+            Browserprofils zugänglich. Sie werden nicht synchronisiert und
+            können entfernt werden; Browserdaten löschen oder privates Surfen
+            kann sie entfernen. Beim Erstellen werden die geprüfte Rechnung und
+            PDF an den konfigurierten, möglicherweise entfernten Dienst
+            gesendet; das Profil wird nicht separat übertragen. Formatprüfung
+            bestätigt kein Kontoeigentum.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {(
+              [
+                ['name', 'Name'],
+                ['street', 'Straße'],
+                ['postalCode', 'PLZ'],
+                ['city', 'Ort'],
+                ['countryCode', 'Land (Ländercode)'],
+                ['vatId', 'USt-IdNr.'],
+                ['iban', 'IBAN'],
+                ['bic', 'BIC'],
+              ] satisfies Array<[keyof SellerProfile, string]>
+            ).map(([key, label]) => (
+              <div className="grid gap-1" key={key}>
+                <label htmlFor={`settings-profile-${key}`} className="text-sm">
+                  {label}
+                </label>
+                <Input
+                  id={`settings-profile-${key}`}
+                  name={`settings-profile-${key}`}
+                  value={profile[key] ?? ''}
+                  aria-invalid={Boolean(profileErrors[key])}
+                  aria-describedby={
+                    profileErrors[key]
+                      ? `settings-profile-${key}-error`
+                      : undefined
+                  }
+                  onChange={(event) =>
+                    setProfile((current) => ({
+                      ...current,
+                      [key]: event.target.value,
+                    }))
+                  }
+                />
+                {profileErrors[key] && (
+                  <p
+                    id={`settings-profile-${key}-error`}
+                    className="text-sm text-red-700"
+                    role="alert"
+                  >
+                    {profileErrors[key]}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+          <Button
+            id="settings-profile-clear"
+            name="settings-profile-clear"
+            type="button"
+            variant="outline"
+            className="mt-3"
+            onClick={() => setProfile({})}
+          >
+            Profil leeren
+          </Button>
+          <p className="mt-1 text-xs text-stone-600">
+            Zum Entfernen der gespeicherten Angaben anschließend speichern.
+          </p>
         </section>
 
         <DialogFooter>

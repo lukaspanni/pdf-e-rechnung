@@ -1,5 +1,11 @@
+import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
+import { parseGenerateEInvoiceRequest } from '@app/api-contract'
 import { mockInvoice } from '../../../packages/invoice-core/src/mock-invoice'
+import {
+  extractZugferdXml,
+  validateZugferdXml,
+} from '../../../packages/zugferd-adapter/src/index'
 import { handleGenerateEInvoiceForm } from '../src/http/generate-einvoice-endpoint'
 import type { Logger } from '@app/einvoice-service'
 
@@ -13,6 +19,152 @@ function formWithPdf(pdf: Blob) {
 }
 
 describe('generate e-invoice endpoint', () => {
+  it('accepts reviewed payment conditions and retains BT-20 and BT-9 in the returned PDF', async () => {
+    const form = new FormData()
+    const pdf = await readFile(
+      new URL('../../../test-data/sample-invoice.pdf', import.meta.url),
+    )
+    form.set(
+      'pdf',
+      new Blob([Uint8Array.from(pdf).buffer], { type: 'application/pdf' }),
+      'invoice.pdf',
+    )
+    const terms =
+      'innerhalb 10 Tagen 2 % Skonto Skontobetrag: 7,14 EUR Zahlbetrag mit Skonto: 349,86 EUR\n30 Tage netto Zahlbetrag ohne Skonto: 357,00 EUR'
+    form.set(
+      'invoice',
+      JSON.stringify({
+        ...mockInvoice,
+        payment: {
+          ...mockInvoice.payment,
+          terms,
+          conditions: {
+            discount: {
+              kind: 'relative',
+              days: 10,
+              percentBasisPoints: 200,
+              anchor: { kind: 'unknown' },
+            },
+            net: { kind: 'relative', days: 30, anchor: { kind: 'unknown' } },
+            discountAmountMinor: 714,
+            discountedPayableAmountMinor: 34986,
+            netPayableAmountMinor: 35700,
+          },
+        },
+      }),
+    )
+    const parsedRequest = parseGenerateEInvoiceRequest({
+      invoice: JSON.parse(String(form.get('invoice'))),
+      pdf: Uint8Array.from(pdf),
+    })
+    expect(parsedRequest.invoice.payment.conditions).toMatchObject({
+      discountAmountMinor: 714,
+      discountedPayableAmountMinor: 34986,
+      netPayableAmountMinor: 35700,
+    })
+    const result = await handleGenerateEInvoiceForm(form, logger)
+    expect(result.status).toBe(200)
+    if (typeof result.body === 'string')
+      throw new Error('Expected PDF response')
+    const xml = await extractZugferdXml(result.body)
+    expect(xml).toContain(terms)
+    expect(xml).toContain('<ram:DueDateDateTime>')
+    expect(xml).not.toContain('ApplicableTradePaymentDiscountTerms')
+    expect(xml).toContain('357.00')
+    expect((await validateZugferdXml(xml)).valid).toBe(true)
+  }, 30_000)
+
+  it('round-trips an explicit net date without exporting a discount extension', async () => {
+    const form = new FormData()
+    const pdf = await readFile(
+      new URL('../../../test-data/sample-invoice.pdf', import.meta.url),
+    )
+    form.set('pdf', new Blob([Uint8Array.from(pdf).buffer]), 'invoice.pdf')
+    const terms = 'bis 10.01.2026 2 % Skonto\nzahlbar bis 31.01.2026 netto'
+    form.set(
+      'invoice',
+      JSON.stringify({
+        ...mockInvoice,
+        payment: {
+          ...mockInvoice.payment,
+          terms,
+          dueDate: '2026-01-31',
+          conditions: {
+            discount: {
+              kind: 'absolute',
+              date: '2026-01-10',
+              percentBasisPoints: 200,
+            },
+            net: { kind: 'absolute', date: '2026-01-31' },
+          },
+        },
+      }),
+    )
+    const result = await handleGenerateEInvoiceForm(form, logger)
+    expect(result.status).toBe(200)
+    if (typeof result.body === 'string')
+      throw new Error('Expected PDF response')
+    const xml = await extractZugferdXml(result.body)
+    expect(xml).toContain(terms)
+    expect(xml).toContain('20260131')
+    expect(xml).not.toContain('20260110')
+    expect(xml).not.toContain('ApplicableTradePaymentDiscountTerms')
+    expect((await validateZugferdXml(xml)).valid).toBe(true)
+  }, 30_000)
+
+  it('rejects malformed structured payment conditions', async () => {
+    const form = formWithPdf(new Blob([new Uint8Array([37, 80, 68, 70, 45])]))
+    form.set(
+      'invoice',
+      JSON.stringify({
+        ...mockInvoice,
+        payment: {
+          ...mockInvoice.payment,
+          conditions: {
+            net: { kind: 'relative', days: 0, anchor: { kind: 'unknown' } },
+          },
+        },
+      }),
+    )
+    expect((await handleGenerateEInvoiceForm(form, logger)).status).toBe(400)
+  })
+
+  it('returns an actionable BR-CO-25 error for a positive payable without payment terms or date', async () => {
+    const { dueDate: _dueDate, ...payment } = mockInvoice.payment
+    const form = formWithPdf(new Blob([new Uint8Array([37, 80, 68, 70, 45])]))
+    form.set('invoice', JSON.stringify({ ...mockInvoice, payment }))
+    const result = await handleGenerateEInvoiceForm(form, logger)
+    expect(result.status).toBe(422)
+    expect(result.body).toContain('BR-CO-25')
+  })
+
+  it('rejects inconsistent structured amounts and impossible absolute deadlines', async () => {
+    const form = formWithPdf(new Blob([new Uint8Array([37, 80, 68, 70, 45])]))
+    form.set(
+      'invoice',
+      JSON.stringify({
+        ...mockInvoice,
+        payment: {
+          ...mockInvoice.payment,
+          terms:
+            'innerhalb 10 Tagen 2 % Skonto Skontobetrag: 7,14 EUR Zahlbetrag mit Skonto: 349,86 EUR\n30 Tage netto Zahlbetrag ohne Skonto: 357,00 EUR',
+          conditions: { discountAmountMinor: 715 },
+        },
+      }),
+    )
+    expect((await handleGenerateEInvoiceForm(form, logger)).status).toBe(400)
+    form.set(
+      'invoice',
+      JSON.stringify({
+        ...mockInvoice,
+        payment: {
+          ...mockInvoice.payment,
+          conditions: { net: { kind: 'absolute', date: '2026-02-30' } },
+        },
+      }),
+    )
+    expect((await handleGenerateEInvoiceForm(form, logger)).status).toBe(400)
+  })
   it('rejects oversized PDF parts before reading their bytes', async () => {
     const pdf = new Blob([new Uint8Array(25 * 1024 * 1024 + 1)])
     const result = await handleGenerateEInvoiceForm(formWithPdf(pdf), logger)

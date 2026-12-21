@@ -1,4 +1,43 @@
 import { z } from 'zod'
+import { calculateLineAmount } from './line-amount'
+import { paymentAnchorIssue, reviewedInvoiceDate } from './payment-anchor'
+import { matchesParsedClause, netDueDateSuggestion, parsePaymentConditions, paymentAmountKeys, paymentConditionsSchema, paymentDeadlineRequired } from './payment-conditions'
+import {
+  profileAccountReleaseIsCurrent,
+  profileAssociationIsCurrent,
+  profileSellerReleaseIsCurrent,
+} from './seller-profile'
+import { retainedVatCopyConflict } from './vat-occurrence'
+import type { DraftPaymentConditions } from './payment-conditions'
+
+export { calculateLineAmount } from './line-amount'
+export {
+  confirmRetainedVatCopy,
+  reconcileVatOccurrences,
+  retainedVatCopyConflict,
+  setDuplicatePageDecision,
+} from './vat-occurrence'
+export {
+  lineOccurrence,
+  matchOccurrence,
+  occurrenceContextKey,
+  occurrenceSourceKey,
+  tombstoneDisposition,
+} from './line-occurrence'
+export {
+  applySellerProfile,
+  affirmSellerProfile,
+  profileAssociationIsCurrent,
+  canAffirmSellerProfile,
+  profileSellerReleaseIsCurrent,
+  profileAccountReleaseIsCurrent,
+  releaseProfileSeller,
+  releaseProfileAccount,
+} from './seller-profile'
+export type { SellerProfile } from './seller-profile'
+export { draftPaymentConditions, parsePaymentConditions, paymentConditionsSchema, refreshPaymentConditions, netDueDateSuggestion, invalidateDerivedDueDate, paymentDeadlineRequired } from './payment-conditions'
+export type { DraftPaymentConditions, PaymentConditions } from './payment-conditions'
+export { paymentAnchorIssue, reviewedInvoiceDate, selectedPaymentAnchor, synchronizePaymentInvoiceDate } from './payment-anchor'
 
 export type Money = number
 
@@ -48,11 +87,9 @@ export const invoiceSchema = z
         z.object({
           description: z.string().trim().min(1),
           quantity: z.number().positive(),
-          unitCode: z
-            .string()
-            .regex(/^[A-Z0-9]{1,3}$/)
-            .default('C62'),
+          unitCode: z.string().regex(/^[A-Z0-9]{1,3}$/),
           unitPriceMinor: money,
+          priceBasisQuantity: z.number().finite().positive().optional(),
           netAmountMinor: money,
           vatCategory: vatCategory.default('S'),
           vatRateBasisPoints: z.number().int().min(0).max(10000),
@@ -80,6 +117,8 @@ export const invoiceSchema = z
         .optional(),
       dueDate: date.optional(),
       reference: z.string().trim().min(1).optional(),
+      terms: z.string().refine((value) => value.trim().length > 0).optional(),
+      conditions: paymentConditionsSchema.optional(),
     }),
   })
   .superRefine((invoice, context) => {
@@ -87,6 +126,24 @@ export const invoiceSchema = z
       context.addIssue({ code: 'custom', path, message })
     const sum = (values: Array<number>) =>
       values.reduce((total, value) => total + value, 0)
+    const parsedTerms = invoice.payment.terms ? parsePaymentConditions(invoice.payment.terms) : undefined
+    const conditions = invoice.payment.conditions
+    for (const kind of ['discount', 'net'] as const) {
+      const problem = paymentAnchorIssue(conditions?.[kind], invoice.issueDate)
+      if (problem) add(['payment', 'conditions', kind], problem)
+    }
+    if (conditions && invoice.payment.terms) {
+      for (const kind of ['discount', 'net'] as const) {
+        if (conditions[kind] && !matchesParsedClause(parsedTerms?.[kind], conditions[kind]))
+          add(['payment', 'conditions', kind], 'Frist widerspricht dem Zahlungstext')
+      }
+      for (const key of paymentAmountKeys) {
+        if (conditions[key] !== undefined && conditions[key] !== parsedTerms?.[key])
+          add(['payment', 'conditions', key], 'Betrag widerspricht dem Zahlungstext')
+      }
+    }
+    if (conditions?.net?.kind === 'absolute' && invoice.payment.dueDate && conditions.net.date !== invoice.payment.dueDate)
+      add(['payment', 'dueDate'], 'Fälligkeit widerspricht der Nettofrist')
     const vatKey = (category: 'S' | 'Z', rateBasisPoints: number) =>
       `${category}:${rateBasisPoints}`
     const validateVat = (
@@ -109,11 +166,15 @@ export const invoiceSchema = z
         'vatRateBasisPoints',
       ])
       if (
-        Math.round(line.unitPriceMinor * line.quantity) !== line.netAmountMinor
+        calculateLineAmount(
+          line.quantity,
+          line.unitPriceMinor,
+          line.priceBasisQuantity ?? 1,
+        ) !== line.netAmountMinor
       ) {
         add(
           ['lines', index, 'netAmountMinor'],
-          'muss Menge × Einzelpreis entsprechen',
+          'muss Menge × Preis / Preiseinheit entsprechen (sicherer Wertebereich)',
         )
       }
     })
@@ -165,8 +226,13 @@ export const invoiceSchema = z
         )
       }
       if (
-        vat.taxAmountMinor !==
-        Math.round((vat.taxableAmountMinor * vat.rateBasisPoints) / 10000)
+        Number.isSafeInteger(vat.taxableAmountMinor) &&
+        Number.isSafeInteger(vat.rateBasisPoints) &&
+        Number.isSafeInteger(vat.taxAmountMinor) &&
+        BigInt(vat.taxAmountMinor) !==
+          (BigInt(vat.taxableAmountMinor) * BigInt(vat.rateBasisPoints) +
+            5000n) /
+            10000n
       ) {
         add(['vatBreakdown', index], 'Umsatzsteuerbetrag ist nicht stimmig')
       }
@@ -188,7 +254,8 @@ const resolvedField = <T>(field: DraftField<T>): T | undefined => {
   if (
     field.status === 'missing' ||
     field.status === 'uncertain' ||
-    field.status === 'extracted'
+    field.status === 'extracted' ||
+    field.status === 'profile-suggested'
   ) {
     return undefined
   }
@@ -197,6 +264,171 @@ const resolvedField = <T>(field: DraftField<T>): T | undefined => {
 
 /** Builds a domain invoice only after every exported field is reviewer-resolved. */
 export function verifyInvoiceDraft(draft: InvoiceDraft): VerifiedInvoice {
+  if (
+    draft.duplicatePageProposals?.some(
+      (proposal) => proposal.decision === 'pending',
+    )
+  )
+    throw new Error(
+      'Mögliche Seitenkopien müssen vor dem Export geprüft werden.',
+    )
+  const invoiceLines = effectiveInvoiceLines(draft)
+  if (invoiceLines.some((line) => line.reconciliationRequired))
+    throw new Error(
+      'Nicht zugeordnete Positionen müssen vor dem Export geprüft werden.',
+    )
+  if (draft.vatBreakdown.some((vat) => vat.reconciliationRequired))
+    throw new Error(
+      'Nicht zugeordnete Umsatzsteuergruppen müssen vor dem Export geprüft werden.',
+    )
+  if (draft.vatBreakdown.some((vat) => retainedVatCopyConflict(draft, vat)))
+    throw new Error(
+      'Umsatzsteuer bei beibehaltenen Seitenkopien muss erneut zugeordnet werden.',
+    )
+  if (
+    [
+      draft.netTotalMinor,
+      draft.taxTotalMinor,
+      draft.grossTotalMinor,
+      ...draft.vatBreakdown.flatMap((vat) => [
+        vat.rateBasisPoints,
+        vat.taxableAmountMinor,
+        vat.taxAmountMinor,
+      ]),
+    ].some((field) => field.latestEvidenceMissing)
+  )
+    throw new Error(
+      'Fehlende PDF-Angaben zu Summen und Umsatzsteuer müssen erneut geprüft werden.',
+    )
+  const hasConflict = (value: unknown): boolean => {
+    if (!value || typeof value !== 'object') return false
+    if ('status' in value)
+      return 'competingEvidence' in value && Boolean(value.competingEvidence)
+    return Object.values(value).some(hasConflict)
+  }
+  if (hasConflict({ ...draft, lines: invoiceLines }))
+    throw new Error('Neue PDF-Angaben müssen geprüft werden.')
+  const bic = draft.payment.bic
+  const iban = draft.payment.iban.value?.replace(/\s/g, '').toUpperCase()
+  if (
+    Object.values(draft.seller).some(
+      (field) =>
+        field.origin === 'settings-profile' &&
+        field.profileSellerReleased &&
+        Boolean(field.value),
+    ) &&
+    !profileSellerReleaseIsCurrent(draft) &&
+    !profileAssociationIsCurrent(draft)
+  )
+    throw new Error(
+      'Die manuelle Zuordnung des Rechnungsstellers muss erneut geprüft werden.',
+    )
+  if (
+    [draft.payment.iban, draft.payment.bic].some(
+      (field) =>
+        field?.origin === 'settings-profile' &&
+        field.profileAccountReleased &&
+        Boolean(field.value),
+    ) &&
+    !profileAccountReleaseIsCurrent(draft) &&
+    !profileAssociationIsCurrent(draft)
+  )
+    throw new Error('Die manuelle Kontozuordnung muss erneut geprüft werden.')
+  if (
+    bic?.origin === 'settings-profile' &&
+    bic.value &&
+    bic.profileAccountIban &&
+    iban !== bic.profileAccountIban &&
+    iban !== bic.profileAccountReleaseIban
+  ) {
+    throw new Error('BIC und IBAN müssen zusammen geprüft werden.')
+  }
+  if (
+    ([draft.payment.iban, draft.payment.bic].some(
+      (field) =>
+        field?.origin === 'settings-profile' &&
+        !field.profileAccountReleased &&
+        Boolean(field.value),
+    ) ||
+      (Object.values(draft.seller).some(
+        (field) =>
+          field.origin === 'settings-profile' &&
+          !field.profileSellerReleased &&
+          Boolean(field.value),
+      ) &&
+        Boolean(draft.payment.iban.value))) &&
+    !profileAssociationIsCurrent(draft)
+  ) {
+    throw new Error('Die Zuordnung des Kontos muss erneut geprüft werden.')
+  }
+  // Optional fields may be absent, but present extraction results cannot be
+  // silently omitted from the invoice before the reviewer resolves them.
+  for (const field of [
+    draft.payment.bic,
+    draft.payment.reference,
+    draft.payment.terms,
+    draft.payment.conditions?.discount,
+    draft.payment.conditions?.net,
+    ...paymentAmountKeys.map((key) => draft.payment.conditions?.[key]),
+    draft.dueDate,
+  ]) {
+    if (
+      field?.value !== undefined &&
+      (field.status === 'extracted' ||
+        field.status === 'uncertain' ||
+        field.status === 'profile-suggested' ||
+        field.status === 'missing')
+    ) {
+      throw new Error(
+        'Eine optionale Angabe muss vor dem Export geprüft werden.',
+      )
+    }
+  }
+  const conditions = draft.payment.conditions
+  for (const kind of ['discount', 'net'] as const) {
+    const problem = paymentAnchorIssue(conditions?.[kind]?.value, reviewedInvoiceDate(draft.issueDate))
+    if (problem) throw new Error(problem)
+  }
+  if (paymentDeadlineRequired(resolvedField(draft.grossTotalMinor), resolvedField(draft.dueDate), resolvedField(draft.payment.terms)))
+    throw new Error('BR-CO-25: Bei positivem Zahlbetrag Fälligkeit oder Zahlungsbedingungen angeben.')
+  const parsedConditions = parsePaymentConditions(draft.payment.terms.value ?? '')
+  if (conditions && (
+    Boolean(conditions.discount) !== Boolean(parsedConditions?.discount) ||
+    Boolean(conditions.net) !== Boolean(parsedConditions?.net) ||
+    (conditions.discount && !matchesParsedClause(parsedConditions?.discount, conditions.discount.value)) ||
+    (conditions.net && !matchesParsedClause(parsedConditions?.net, conditions.net.value)) ||
+    paymentAmountKeys.some((key) => conditions[key] && conditions[key].value !== parsedConditions?.[key])
+  ))
+    throw new Error('Zahlungsbedingungen und erkannte Fristen müssen übereinstimmen.')
+  const netDue = netDueDateSuggestion(draft)
+  if (netDue && draft.dueDate.value && draft.dueDate.value !== netDue.date)
+    throw new Error('Fälligkeit und bestätigte Nettofrist widersprechen sich.')
+  if (draft.payment.derivedDueDate && (
+    netDue?.key !== draft.payment.derivedDueDate.key ||
+    draft.dueDate.value !== draft.payment.derivedDueDate.date
+  )) throw new Error('Der Vorschlag zur Nettofälligkeit muss erneut geprüft werden.')
+  if (invoiceLines.some((line) => resolvedField(line.unitCode) === undefined)) {
+    throw new Error('Die Einheit jeder Position muss geprüft werden.')
+  }
+  if (
+    invoiceLines.some(
+      (line) =>
+        line.priceBasisQuantity &&
+        resolvedField(line.priceBasisQuantity) === undefined,
+    )
+  ) {
+    throw new Error('Die Preiseinheit jeder Position muss geprüft werden.')
+  }
+  if (
+    invoiceLines.some((line) =>
+      [line.quantity, line.unitCode, line.priceBasisQuantity].some(
+        (field) => field?.latestEvidenceMissing,
+      ),
+    )
+  )
+    throw new Error(
+      'Fehlende PDF-Angaben zu Menge, Einheit oder Preiseinheit müssen erneut geprüft werden.',
+    )
   const value = {
     number: resolvedField(draft.number),
     issueDate: resolvedField(draft.issueDate),
@@ -217,11 +449,14 @@ export function verifyInvoiceDraft(draft: InvoiceDraft): VerifiedInvoice {
       city: resolvedField(draft.buyer.city),
       countryCode: resolvedField(draft.buyer.countryCode),
     },
-    lines: draft.lines.map((line) => ({
+    lines: invoiceLines.map((line) => ({
       description: resolvedField(line.description),
       quantity: resolvedField(line.quantity),
       unitCode: resolvedField(line.unitCode),
       unitPriceMinor: resolvedField(line.unitPriceMinor),
+      ...(line.priceBasisQuantity
+        ? { priceBasisQuantity: resolvedField(line.priceBasisQuantity) }
+        : {}),
       netAmountMinor: resolvedField(line.netAmountMinor),
       vatCategory:
         resolvedField(line.vatRateBasisPoints) === 0
@@ -249,6 +484,14 @@ export function verifyInvoiceDraft(draft: InvoiceDraft): VerifiedInvoice {
       ...(resolvedField(draft.payment.reference)
         ? { reference: resolvedField(draft.payment.reference) }
         : {}),
+      ...(resolvedField(draft.payment.terms)
+        ? { terms: resolvedField(draft.payment.terms) }
+        : {}),
+      ...(conditions ? { conditions: {
+        ...(conditions.discount ? { discount: resolvedField(conditions.discount) } : {}),
+        ...(conditions.net ? { net: resolvedField(conditions.net) } : {}),
+        ...Object.fromEntries(paymentAmountKeys.flatMap((key) => conditions[key] && resolvedField(conditions[key]) !== undefined ? [[key, resolvedField(conditions[key])]] : [])),
+      } } : {}),
       ...(resolvedField(draft.dueDate)
         ? { dueDate: resolvedField(draft.dueDate) }
         : {}),
@@ -262,7 +505,12 @@ export function parseVerifiedInvoice(value: unknown): VerifiedInvoice {
 }
 
 export type ExtractionStatus =
-  'extracted' | 'uncertain' | 'user-confirmed' | 'user-edited' | 'missing'
+  | 'extracted'
+  | 'uncertain'
+  | 'profile-suggested'
+  | 'user-confirmed'
+  | 'user-edited'
+  | 'missing'
 
 export type FieldSource = {
   page: number
@@ -270,6 +518,14 @@ export type FieldSource = {
   sourceItemIds: Array<string>
   boundingBox?: { x: number; y: number; width: number; height: number }
   label?: string
+  provenance?: {
+    source: 'pdf-text' | 'generated'
+    pluginId?: string
+    description?: string
+  }
+  fragments?: Array<Omit<FieldSource, 'fragments'>>
+  /** Character ranges in sourceText, mapping back to individual PDF items. */
+  textSegments?: Array<{ start: number; end: number; itemId: string; boundingBox?: { x: number; y: number; width: number; height: number } }>
 }
 
 export type DraftField<T> = {
@@ -281,6 +537,16 @@ export type DraftField<T> = {
   confidence?: 'low' | 'medium' | 'high'
   status: ExtractionStatus
   source?: FieldSource
+  origin?: 'settings-profile'
+  profileValue?: T
+  profileAccountReleased?: boolean
+  profileAccountIban?: string
+  profileAccountReleaseIban?: string
+  profileSellerReleased?: boolean
+  pdfEvidence?: { value: T; source?: FieldSource }
+  competingEvidence?: { value: T; source?: FieldSource }
+  competingEvidenceHistory?: Array<{ value: T; source?: FieldSource }>
+  latestEvidenceMissing?: boolean
   alternatives?: Array<{
     value: T
     source?: FieldSource
@@ -298,6 +564,22 @@ export type DraftParty = {
 }
 
 export type InvoiceDraft = {
+  documentIdentity?: string
+  profileAssociation?: { profileRevision: string; binding: string }
+  profileSellerRelease?: { profileRevision: string; binding: string }
+  profileAccountRelease?: { profileRevision: string; binding: string }
+  profileSuggestionRevision?: string
+  removedLineKeys?: Array<string>
+  removedLineSources?: Array<string>
+  removedLineContexts?: Array<{ sourceKey: string; contextKey: string }>
+  removedVatRates?: Array<number>
+  duplicatePageProposals?: Array<{
+    originalPage: number
+    copyPage: number
+    fingerprint: string
+    /** Change through setDuplicatePageDecision to invalidate prior VAT review. */
+    readonly decision: 'pending' | 'collapsed' | 'kept'
+  }>
   number: DraftField<string>
   issueDate: DraftField<string>
   deliveryDate: DraftField<string>
@@ -306,14 +588,29 @@ export type InvoiceDraft = {
   seller: DraftParty
   buyer: DraftParty
   lines: Array<{
+    manualId?: string
+    occurrence?: {
+      page: number
+      sourceItemIds: Array<string>
+      position?: string
+      tableContext?: string
+      articleId?: string
+      articleIdSource?: FieldSource
+      alternateLocations?: Array<FieldSource>
+    }
+    reconciliationRequired?: boolean
     description: DraftField<string>
     quantity: DraftField<number>
     unitCode: DraftField<string>
     unitPriceMinor: DraftField<number>
+    priceBasisQuantity?: DraftField<number>
     netAmountMinor: DraftField<number>
     vatRateBasisPoints: DraftField<number>
   }>
   vatBreakdown: Array<{
+    reconciliationRequired?: boolean
+    /** Reviewer acknowledgement of a specific retained-copy VAT observation. */
+    retainedCopyReview?: string
     rateBasisPoints: DraftField<number>
     taxableAmountMinor: DraftField<number>
     taxAmountMinor: DraftField<number>
@@ -326,7 +623,23 @@ export type InvoiceDraft = {
     bic?: DraftField<string>
     reference: DraftField<string>
     terms: DraftField<string>
+    conditions?: DraftPaymentConditions
+    derivedDueDate?: { date: string; key: string }
   }
+}
+
+/** Copies remain in the draft; only an explicit reviewer decision excludes them. */
+export function effectiveInvoiceLines(
+  draft: InvoiceDraft,
+): InvoiceDraft['lines'] {
+  const collapsed = new Set(
+    draft.duplicatePageProposals
+      ?.filter((item) => item.decision !== 'kept')
+      .map((item) => item.copyPage),
+  )
+  return draft.lines.filter(
+    (line) => !line.occurrence || !collapsed.has(line.occurrence.page),
+  )
 }
 
 const missing = <T>(): DraftField<T> => ({ status: 'missing' })
@@ -389,8 +702,15 @@ export function editDraftField<T>(
 
 /** Records an explicit reviewer acceptance without discarding extraction evidence. */
 export function confirmDraftField<T>(field: DraftField<T>): DraftField<T> {
+  const {
+    competingEvidence,
+    competingEvidenceHistory: _history,
+    latestEvidenceMissing: _missing,
+    ...rest
+  } = field
   return {
-    ...field,
+    ...rest,
+    ...(competingEvidence ? { pdfEvidence: competingEvidence } : {}),
     ...(field.extractedValue === undefined && field.source
       ? { extractedValue: field.value }
       : {}),
@@ -408,6 +728,24 @@ export function validateInvoiceDraft(
   draft: InvoiceDraft,
 ): Array<DraftValidationIssue> {
   const issues: Array<DraftValidationIssue> = []
+  if (paymentDeadlineRequired(draft.grossTotalMinor.value, draft.dueDate.value, draft.payment.terms.value))
+    issues.push({ path: 'payment.terms', message: 'BR-CO-25: Bei positivem Zahlbetrag Fälligkeit oder Zahlungsbedingungen angeben.', severity: 'error' })
+  const parsedPayment = parsePaymentConditions(draft.payment.terms.value ?? '')
+  for (const kind of ['discount', 'net'] as const) {
+    const value = draft.payment.conditions?.[kind]?.value
+    const problem = paymentAnchorIssue(value, reviewedInvoiceDate(draft.issueDate))
+    if (problem) issues.push({ path: `payment.conditions.${kind}`, message: problem, severity: 'error' })
+    if (value && !matchesParsedClause(parsedPayment?.[kind], value))
+      issues.push({ path: `payment.conditions.${kind}`, message: 'Frist oder Beginn widerspricht dem Zahlungstext', severity: 'error' })
+  }
+  for (const key of paymentAmountKeys) {
+    const field = draft.payment.conditions?.[key]
+    if (field && field.value !== parsedPayment?.[key])
+      issues.push({ path: `payment.conditions.${key}`, message: 'Betrag widerspricht dem Zahlungstext', severity: 'error' })
+  }
+  const netDue = netDueDateSuggestion(draft)
+  if (netDue && draft.dueDate.value && draft.dueDate.value !== netDue.date)
+    issues.push({ path: 'dueDate', message: 'Fälligkeit widerspricht der bestätigten Nettofrist', severity: 'error' })
   const required: Array<[string, DraftField<unknown>]> = [
     ['number', draft.number],
     ['issueDate', draft.issueDate],
@@ -437,28 +775,68 @@ export function validateInvoiceDraft(
       })
   }
   required.forEach(([path, field]) => uncertain(path, field))
+  const visibleLines = new Set(effectiveInvoiceLines(draft))
   draft.lines.forEach((line, index) => {
+    if (!visibleLines.has(line)) return
+    if (line.reconciliationRequired)
+      issues.push({
+        path: `lines.${index}.description`,
+        message: 'Position muss manuell zugeordnet werden',
+        severity: 'error',
+      })
+    for (const [name, field] of [
+      ['description', line.description],
+      ['quantity', line.quantity],
+      ['unitCode', line.unitCode],
+      ['unitPriceMinor', line.unitPriceMinor],
+      ['netAmountMinor', line.netAmountMinor],
+      ['vatRateBasisPoints', line.vatRateBasisPoints],
+      ...(line.priceBasisQuantity
+        ? [['priceBasisQuantity', line.priceBasisQuantity] as const]
+        : []),
+    ] as Array<readonly [string, DraftField<unknown>]>) {
+      if (field.value === undefined || field.value === '')
+        issues.push({
+          path: `lines.${index}.${name}`,
+          message: 'Pflichtangabe fehlt',
+          severity: 'error',
+        })
+    }
     const quantity = line.quantity.value
     const price = line.unitPriceMinor.value
     const total = line.netAmountMinor.value
+    const basis = line.priceBasisQuantity?.value
+    if (
+      line.priceBasisQuantity &&
+      basis !== undefined &&
+      (!Number.isFinite(basis) || basis <= 0)
+    )
+      issues.push({
+        path: `lines.${index}.priceBasisQuantity`,
+        message: 'Preiseinheit muss größer als null sein',
+        severity: 'error',
+      })
     if (
       quantity !== undefined &&
       price !== undefined &&
       total !== undefined &&
-      Math.round(quantity * price) !== total
+      (!line.priceBasisQuantity || (basis !== undefined && basis > 0)) &&
+      calculateLineAmount(quantity, price, basis ?? 1) !== total
     )
       issues.push({
         path: `lines.${index}.netAmountMinor`,
-        message: 'Positionssumme entspricht nicht Menge × Einzelpreis',
+        message: 'Positionssumme entspricht nicht Menge × Preis / Preiseinheit',
         severity: 'error',
       })
   })
-  const lineTotal = draft.lines.reduce(
+  const invoiceLines = effectiveInvoiceLines(draft)
+  const lineTotal = invoiceLines.reduce(
     (sum, line) => sum + (line.netAmountMinor.value ?? 0),
     0,
   )
   if (
-    draft.lines.length &&
+    invoiceLines.length &&
+    invoiceLines.every((line) => line.netAmountMinor.value !== undefined) &&
     draft.netTotalMinor.value !== undefined &&
     lineTotal !== draft.netTotalMinor.value
   )
@@ -471,14 +849,87 @@ export function validateInvoiceDraft(
     (sum, vat) => sum + (vat.taxAmountMinor.value ?? 0),
     0,
   )
+  const completeVatRows =
+    draft.vatBreakdown.length > 0 &&
+    draft.vatBreakdown.every(
+      (vat) =>
+        vat.rateBasisPoints.value !== undefined &&
+        vat.taxableAmountMinor.value !== undefined &&
+        vat.taxAmountMinor.value !== undefined,
+    )
   if (
-    draft.vatBreakdown.length &&
+    completeVatRows &&
     draft.taxTotalMinor.value !== undefined &&
     vatTotal !== draft.taxTotalMinor.value
   )
     issues.push({
       path: 'taxTotalMinor',
       message: 'Umsatzsteuer gesamt entspricht nicht der Aufschlüsselung',
+      severity: 'error',
+    })
+  draft.vatBreakdown.forEach((vat, index) => {
+    if (retainedVatCopyConflict(draft, vat))
+      issues.push({
+        path: `vatBreakdown.${index}.rateBasisPoints`,
+        message:
+          'Umsatzsteuer bei beibehaltenen Seitenkopien muss erneut zugeordnet werden',
+        severity: 'error',
+      })
+    if (vat.reconciliationRequired)
+      issues.push({
+        path: `vatBreakdown.${index}.rateBasisPoints`,
+        message: 'Umsatzsteuergruppe muss manuell zugeordnet werden',
+        severity: 'error',
+      })
+    const base = vat.taxableAmountMinor.value
+    const rate = vat.rateBasisPoints.value
+    const tax = vat.taxAmountMinor.value
+    if (
+      base !== undefined &&
+      rate !== undefined &&
+      tax !== undefined &&
+      Number.isSafeInteger(base) &&
+      Number.isSafeInteger(rate) &&
+      Number.isSafeInteger(tax) &&
+      base >= 0 &&
+      rate >= 0 &&
+      tax >= 0 &&
+      (BigInt(base) * BigInt(rate) + 5000n) / 10000n !== BigInt(tax)
+    )
+      issues.push({
+        path: `vatBreakdown.${index}.taxAmountMinor`,
+        message: 'Umsatzsteuerbetrag ist nicht stimmig',
+        severity: 'error',
+      })
+    if (
+      rate !== undefined &&
+      draft.vatBreakdown.findIndex(
+        (other) => other.rateBasisPoints.value === rate,
+      ) !== index
+    )
+      issues.push({
+        path: `vatBreakdown.${index}.rateBasisPoints`,
+        message: 'Umsatzsteuergruppe ist doppelt vorhanden',
+        severity: 'error',
+      })
+  })
+  if (
+    completeVatRows &&
+    draft.netTotalMinor.value !== undefined &&
+    Number.isSafeInteger(draft.netTotalMinor.value) &&
+    draft.vatBreakdown.every(
+      (vat) =>
+        vat.taxableAmountMinor.value !== undefined &&
+        Number.isSafeInteger(vat.taxableAmountMinor.value),
+    ) &&
+    draft.vatBreakdown.reduce(
+      (sum, vat) => sum + BigInt(vat.taxableAmountMinor.value ?? 0),
+      0n,
+    ) !== BigInt(draft.netTotalMinor.value)
+  )
+    issues.push({
+      path: 'netTotalMinor',
+      message: 'Nettosumme entspricht nicht der Umsatzsteueraufschlüsselung',
       severity: 'error',
     })
   if (

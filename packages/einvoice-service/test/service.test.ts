@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mockInvoice } from '@app/invoice-core/mock-invoice'
 import { parseVerifiedInvoice } from '@app/invoice-core'
 import {
+  ZugferdRepresentationError,
+  createZugferdXml,
   extractZugferdXml,
   generateZugferdPdf,
   validateZugferdXml,
@@ -11,11 +13,13 @@ import type { EInvoiceServiceError, Logger } from '../src/index'
 
 vi.mock('@app/zugferd-adapter', () => ({
   generateZugferdPdf: vi.fn(),
+  createZugferdXml: vi.fn(),
   extractZugferdXml: vi.fn(),
   validateZugferdXml: vi.fn(),
   ZugferdValidationError: class extends Error {
     errors: Array<string> = []
   },
+  ZugferdRepresentationError: class extends Error {},
 }))
 
 describe('generateEInvoice', () => {
@@ -31,6 +35,9 @@ describe('generateEInvoice', () => {
     const generated = new Uint8Array([3, 4])
     vi.mocked(generateZugferdPdf).mockResolvedValue(generated)
     vi.mocked(extractZugferdXml).mockResolvedValue(
+      `<Invoice>${invoice.number}<GrandTotalAmount>357.00</GrandTotalAmount></Invoice>`,
+    )
+    vi.mocked(createZugferdXml).mockResolvedValue(
       `<Invoice>${invoice.number}<GrandTotalAmount>357.00</GrandTotalAmount></Invoice>`,
     )
     vi.mocked(validateZugferdXml).mockResolvedValue({
@@ -74,8 +81,40 @@ describe('generateEInvoice', () => {
     })
   })
 
-  it('logs generation diagnostics without exposing them in the service error', async () => {
-    vi.mocked(generateZugferdPdf).mockRejectedValue(new Error('corrupt PDF'))
+  it('rejects altered embedded XML even if invoice number and gross appear elsewhere', async () => {
+    vi.mocked(generateZugferdPdf).mockResolvedValue(new Uint8Array([3]))
+    vi.mocked(extractZugferdXml).mockResolvedValue(
+      '<Invoice>RE-2026-0001 357.00 wrong account</Invoice>',
+    )
+    vi.mocked(createZugferdXml).mockResolvedValue(
+      '<Invoice>RE-2026-0001 357.00 correct account</Invoice>',
+    )
+    vi.mocked(validateZugferdXml).mockResolvedValue({
+      valid: true,
+      profile: 'en16931',
+      errors: [],
+    })
+    await expect(
+      generateEInvoice({ invoice, pdf }, typedLogger, now),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+  })
+
+  it('returns an actionable validation error for unsupported XML precision', async () => {
+    vi.mocked(generateZugferdPdf).mockRejectedValue(
+      new ZugferdRepresentationError('amount'),
+    )
+    await expect(
+      generateEInvoice({ invoice, pdf }, typedLogger, now),
+    ).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED',
+      message: 'amount',
+    })
+  })
+
+  it('does not expose invoice values from a generation exception in logs or the service error', async () => {
+    vi.mocked(generateZugferdPdf).mockRejectedValue(
+      new Error('Synthetic private account DE89370400440532013000'),
+    )
     await expect(
       generateEInvoice({ invoice, pdf }, typedLogger, now),
     ).rejects.toMatchObject({
@@ -85,8 +124,11 @@ describe('generateEInvoice', () => {
     })
     expect(logger.error).toHaveBeenCalledOnce()
     expect(logger.error).toHaveBeenCalledWith('E-invoice generation failed', {
-      diagnostic: 'corrupt PDF',
+      diagnostic: 'Unexpected generation error',
     })
+    expect(JSON.stringify(logger.error.mock.calls)).not.toContain(
+      'DE89370400440532013000',
+    )
     expect(logger.info).not.toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ invoiceNumber: invoice.number }),

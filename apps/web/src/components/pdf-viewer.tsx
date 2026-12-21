@@ -14,6 +14,7 @@ import type {
 import type { DocumentModel } from '@app/pdf-core'
 import type { PdfViewerController } from '@/lib/pdf-source'
 import { getPdfLoadingTask } from '@/lib/pdf'
+import { mapPdfTextPage } from '@/lib/pdf-text'
 import { findSourceBoxes, pdfBoxToOverlay } from '@/lib/pdf-source'
 import { Button } from '@/components/ui/button'
 
@@ -127,25 +128,13 @@ export const PdfViewer = forwardRef<PdfViewerController, PdfViewerProps>(
             const viewport = page.getViewport({ scale: 1.5 })
             const textContent = await page.getTextContent()
             if (isCancelled()) return
-            model.pages.push({
-              number: pageNumber,
-              textItems: textContent.items.flatMap((item, index) => {
-                if (!('str' in item)) return []
-                const transform = item.transform
-                return [
-                  {
-                    id: `${pageNumber}:${index}`,
-                    text: item.str,
-                    boundingBox: {
-                      x: transform[4],
-                      y: transform[5],
-                      width: item.width,
-                      height: item.height,
-                    },
-                  },
-                ]
+            const pageSize = page.getViewport({ scale: 1 })
+            model.pages.push(
+              mapPdfTextPage(pageNumber, textContent, {
+                width: pageSize.width,
+                height: pageSize.height,
               }),
-            })
+            )
 
             const pageElement = window.document.createElement('section')
             const canvas = window.document.createElement('canvas')

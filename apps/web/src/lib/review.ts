@@ -1,4 +1,4 @@
-import { validateInvoiceDraft } from '@app/invoice-core'
+import { effectiveInvoiceLines, validateInvoiceDraft } from '@app/invoice-core'
 import type {
   DraftField,
   DraftValidationIssue,
@@ -7,19 +7,47 @@ import type {
 
 export type ReviewIssue = DraftValidationIssue & { priority: number }
 
+export function fieldNeedsReview(
+  path: string,
+  field: DraftField<unknown>,
+): boolean {
+  return (
+    Boolean(field.competingEvidence) ||
+    (path.startsWith('lines.') &&
+      /\.(?:quantity|unitCode|priceBasisQuantity)$/.test(path) &&
+      Boolean(field.latestEvidenceMissing)) ||
+    ((path.startsWith('vatBreakdown.') ||
+      /^(?:net|tax|gross)TotalMinor$/.test(path)) &&
+      Boolean(field.latestEvidenceMissing)) ||
+    (path.startsWith('lines.') &&
+      path.endsWith('.unitCode') &&
+      field.status === 'missing' &&
+      field.value !== undefined) ||
+    field.status === 'uncertain' ||
+    field.status === 'extracted' ||
+    field.status === 'profile-suggested'
+  )
+}
+
 function uncertainFields(value: unknown, path = ''): Array<ReviewIssue> {
   if (!value || typeof value !== 'object') return []
   if ('status' in value) {
-    return ['uncertain', 'extracted'].includes(
-      (value as DraftField<unknown>).status,
-    )
+    const field = value as DraftField<unknown>
+    return fieldNeedsReview(path, field)
       ? [
           {
             path,
-            message:
-              (value as DraftField<unknown>).status === 'extracted'
-                ? 'Erkannter Wert muss bestätigt oder bearbeitet werden'
-                : 'Erkannter Wert muss geprüft werden',
+            message: field.latestEvidenceMissing
+              ? 'PDF-Angabe fehlt bei erneuter Erkennung'
+              : field.competingEvidence
+                ? 'Neue PDF-Angabe muss geprüft werden'
+                : field.status === 'missing'
+                  ? 'Vorgeschlagene Einheit muss geprüft werden'
+                  : field.status === 'profile-suggested'
+                    ? 'Wert aus Einstellungen muss geprüft werden'
+                    : field.status === 'extracted'
+                      ? 'Erkannter Wert muss bestätigt oder bearbeitet werden'
+                      : 'Erkannter Wert muss geprüft werden',
             severity: 'warning',
             priority: 1,
           },
@@ -32,6 +60,11 @@ function uncertainFields(value: unknown, path = ''): Array<ReviewIssue> {
 }
 
 export function buildReviewQueue(draft: InvoiceDraft): Array<ReviewIssue> {
+  const visible = new Set(effectiveInvoiceLines(draft))
+  const isVisible = (issue: ReviewIssue) => {
+    const match = /^lines\.(\d+)\./.exec(issue.path)
+    return !match || visible.has(draft.lines[Number(match[1])]!)
+  }
   const issues = [
     ...validateInvoiceDraft(draft).map((issue) => ({
       ...issue,
@@ -42,7 +75,7 @@ export function buildReviewQueue(draft: InvoiceDraft): Array<ReviewIssue> {
             ? 3
             : 2,
     })),
-    ...uncertainFields(draft),
+    ...uncertainFields(draft).filter(isVisible),
   ]
   const unique = new Map<string, ReviewIssue>()
   for (const issue of issues) {

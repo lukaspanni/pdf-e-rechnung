@@ -1,4 +1,8 @@
 import { mapExtractionResultToDraft } from './draft'
+import {
+  extractInlineInvoiceNumber,
+  invoiceNumberLabelPattern,
+} from './header-fields'
 import type { DocumentModel } from '@app/pdf-core'
 import type { DraftField, InvoiceDraft } from '@app/invoice-core'
 import type { ExtractionPlugin, ExtractionRunResult } from './contracts'
@@ -93,10 +97,7 @@ export const semanticExtractionResultSchema = {
 }
 
 const labels: Array<[string, RegExp]> = [
-  [
-    'invoice-number',
-    /\b(?:invoice\s*(?:no\.?|number)|rechnungs?(?:nummer|nr\.?)?)\b/i,
-  ],
+  ['invoice-number', invoiceNumberLabelPattern],
   ['issue-date', /\b(?:invoice\s*date|rechnungsdatum)\b/i],
   ['due-date', /\b(?:due\s*date|zahlbar\s*(?:bis|am)|fälligkeitsdatum)\b/i],
   [
@@ -203,14 +204,8 @@ export function mergeSemanticResult(
       ]),
     ),
   )
-  const sourceItems = new Map(
-    sourceDocument?.pages.flatMap((page) =>
-      page.textItems.map(
-        (item) => [item.id, { page: page.number, item }] as const,
-      ),
-    ) ?? [],
-  )
   for (const item of parsed.fields) {
+    if (item.path === 'payment.terms' && typeof item.value !== 'string') continue
     if (item.sourceBlockIds.some((id) => !blocks.has(id)))
       throw new Error(
         `Semantic result references unknown source block for "${item.path}".`,
@@ -219,17 +214,96 @@ export function mergeSemanticResult(
     if (current.status === 'user-edited' || current.status === 'user-confirmed')
       continue
     if (
+      item.path === 'payment.terms' &&
+      current.extractionMethod === 'deterministic' &&
+      typeof current.value === 'string' &&
+      typeof item.value === 'string'
+    ) {
+      const normalize = (value: string) =>
+        value.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim()
+      const existing = normalize(current.value)
+      const replacement = normalize(item.value)
+      // Completeness, not confidence, decides whether a semantic fragment may
+      // replace the contract wording. Keep distinct readings for review.
+      if (replacement && existing.includes(replacement)) continue
+    }
+    if (
       current.value !== undefined &&
       current.extractionMethod === 'deterministic' &&
-      current.confidence === 'high'
+      current.confidence === 'high' &&
+      !['payment.terms', 'netTotalMinor', 'taxTotalMinor', 'grossTotalMinor'].includes(item.path)
     )
       continue
     const sourceBlocks = item.sourceBlockIds
       .map((id) => blocks.get(id))
       .filter((block) => block !== undefined)
-    const first = sourceBlocks[0]
-    const firstSource = sourceItems.get(item.sourceBlockIds[0] ?? '')
-    const sourceBox = firstSource?.item.boundingBox
+    const sources = [
+      ...new Set(sourceBlocks.map((block) => block.pageNumber)),
+    ].map((page) => {
+      const parts = sourceBlocks.filter((block) => block.pageNumber === page)
+      const sourceBox = sourceDocument?.pages
+        .find((entry) => entry.number === page)
+        ?.textItems.find((entry) => entry.id === parts[0]?.id)?.boundingBox
+      return {
+        page,
+        sourceText: parts.map((part) => part.text).join(' '),
+        sourceItemIds: parts.map((part) => part.id),
+        ...(sourceBox ? { boundingBox: sourceBox } : {}),
+      }
+    })
+    const [first, ...fragments] = sources
+    if (
+      item.path === 'payment.terms' &&
+      current.extractionMethod === 'deterministic' &&
+      typeof current.value === 'string'
+    ) {
+      const source = first
+        ? { ...first, ...(fragments.length ? { fragments } : {}) }
+        : undefined
+      writeField(merged, item.path, {
+        ...current,
+        status: 'uncertain',
+        alternatives: [
+          ...(current.alternatives ?? []),
+          { value: item.value, ...(source ? { source } : {}), label: 'Semantischer Vorschlag' },
+        ],
+      })
+      continue
+    }
+    if (
+      ['netTotalMinor', 'taxTotalMinor', 'grossTotalMinor'].includes(item.path)
+    ) {
+      const source = first
+        ? { ...first, ...(fragments.length ? { fragments } : {}) }
+        : undefined
+      if (current.value !== undefined) {
+        if (current.value !== item.value)
+          writeField(merged, item.path, {
+            ...current,
+            confidence: 'medium',
+            status: 'uncertain',
+            alternatives: [
+              ...(current.alternatives ?? []),
+              {
+                value: item.value,
+                ...(source ? { source } : {}),
+                label: 'Semantischer Vorschlag',
+              },
+            ],
+          })
+        continue
+      }
+      writeField(merged, item.path, {
+        value: item.value,
+        extractedValue: item.value,
+        originalExtractedValue: item.value,
+        extractionMethod: 'semantic',
+        confidence: 'medium',
+        status: 'uncertain',
+        ...(source ? { source } : {}),
+      })
+      continue
+    }
     writeField(merged, item.path, {
       value: item.value,
       extractedValue: item.value,
@@ -238,14 +312,7 @@ export function mergeSemanticResult(
       confidence: item.confidence,
       status: item.confidence === 'high' ? 'extracted' : 'uncertain',
       ...(first
-        ? {
-            source: {
-              page: firstSource?.page ?? first.pageNumber,
-              sourceText: sourceBlocks.map((block) => block.text).join(' '),
-              sourceItemIds: item.sourceBlockIds,
-              ...(sourceBox ? { boundingBox: sourceBox } : {}),
-            },
-          }
+        ? { source: { ...first, ...(fragments.length ? { fragments } : {}) } }
         : {}),
     })
   }
@@ -266,13 +333,11 @@ export function createMockSemanticPlugin(): ExtractionPlugin {
       const fields: Array<SemanticFieldValue> = []
       for (const page of input.document.pages)
         for (const block of page.textBlocks) {
-          const number = block.text.match(
-            /(?:invoice\s*(?:no\.?|number)|rechnungs?(?:nummer|nr\.?)?)\s*[:#-]?\s*([A-Z0-9][A-Z0-9/_-]{1,})/i,
-          )
-          if (number?.[1])
+          const number = extractInlineInvoiceNumber(block.text)
+          if (number)
             fields.push({
               path: 'number',
-              value: number[1],
+              value: number,
               confidence: 'medium',
               sourceBlockIds: [block.id],
             })

@@ -14,6 +14,7 @@ export type DocumentTextItem = {
 export type DocumentPage = {
   number: number
   textItems: Array<DocumentTextItem>
+  pageSize?: { width: number; height: number }
 }
 
 /** Text and layout extracted from a digital PDF. Coordinates use the PDF page. */

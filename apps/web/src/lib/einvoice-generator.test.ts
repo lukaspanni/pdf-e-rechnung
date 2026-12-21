@@ -49,4 +49,28 @@ describe('HTTP e-invoice generator', () => {
       message: 'Invalid XML',
     })
   })
+
+  it('includes reviewed terms and structured clauses in multipart JSON', async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(new Uint8Array([1])))
+    const invoice = parseVerifiedInvoice({
+      ...mockInvoice,
+      payment: {
+        ...mockInvoice.payment,
+        terms: 'innerhalb 10 Tagen 2 % Skonto, ansonsten 30 Tage netto',
+        conditions: {
+          net: { kind: 'relative', days: 30, anchor: { kind: 'unknown' } },
+        },
+      },
+    })
+    await createHttpEInvoiceGenerator('', fetcher).generate(
+      new Uint8Array([1]),
+      invoice,
+    )
+    const form = fetcher.mock.calls[0]?.[1]?.body as FormData
+    expect(JSON.parse(String(form.get('invoice'))).payment).toMatchObject(
+      invoice.payment,
+    )
+  })
 })
