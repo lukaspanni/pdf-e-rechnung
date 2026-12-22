@@ -97,6 +97,10 @@ pnpm desktop:build # release bundle
 
 Press F12 in the desktop app to open WebView DevTools.
 
+The Windows installer workflow builds an NSIS artifact for pull requests and
+publishes a GitHub release when a `v<version>` tag matching the Tauri version is
+pushed. Code signing is not configured, so Windows may warn about the installer.
+
 ## Azure infrastructure with Terraform / OpenTofu
 
 The Azure app infrastructure lives in `apps/api-azure/infra/terraform`. It uses
