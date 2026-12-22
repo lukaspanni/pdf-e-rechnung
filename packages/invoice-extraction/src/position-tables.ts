@@ -1,4 +1,9 @@
-import { amountMinor, quantityValue, unitCodeFor } from './table-values'
+import {
+  amountMinor,
+  quantityValue,
+  taxBasisPoints,
+  unitCodeFor,
+} from './table-values'
 import { hasSectionLabel, isSectionBoundary } from './table-sections'
 import {
   ambiguousArticleCodeText,
@@ -10,6 +15,7 @@ import {
   isLikelyContinuation,
   markAmbiguousContinuation,
   sourceFor,
+  sourceValue,
 } from './line-evidence'
 import type { FieldSource } from '@app/invoice-core'
 import type { DocumentTextItem } from '@app/pdf-core'
@@ -23,10 +29,12 @@ type Role =
   | 'priceBasis'
   | 'unitPrice'
   | 'lineTotal'
+  | 'vatRate'
 type Header = Record<
-  Role,
+  Exclude<Role, 'vatRate'>,
   { x: number; width: number; articleColumn?: boolean }
->
+> &
+  Partial<Record<'vatRate', { x: number; width: number }>>
 type Token = { text: string; x: number; width: number }
 const aliases: Record<Role, Array<string>> = {
   position: ['pos', 'position', 'posnr'],
@@ -35,6 +43,16 @@ const aliases: Record<Role, Array<string>> = {
   priceBasis: ['pe', 'preiseinheit'],
   unitPrice: ['epreis', 'einzelpreis', 'unitprice'],
   lineTotal: ['gpreis', 'gesamtpreis', 'linetotal'],
+  vatRate: [
+    'vat',
+    'vatrate',
+    'taxrate',
+    'mwst',
+    'ust',
+    'mwstsatz',
+    'ustsatz',
+    'steuersatz',
+  ],
 }
 const normalized = (text: string) =>
   text
@@ -44,7 +62,10 @@ const normalized = (text: string) =>
     .replace(/[^a-z0-9]/g, '')
 
 // Text items can contain a whole header, or split a single heading into fragments.
-function headerFor(line: ExtractionLine): Header | undefined {
+function headerFor(
+  line: ExtractionLine,
+  vatAliases: ReadonlyArray<string> = [],
+): Header | undefined {
   const tokens: Array<Token> = line.items
     .flatMap((item) => {
       const box = item.boundingBox
@@ -70,8 +91,11 @@ function headerFor(line: ExtractionLine): Header | undefined {
       )
         continue
       const text = normalized(selected.map((token) => token.text).join(''))
-      const role = (Object.keys(aliases) as Array<Role>).find((key) =>
-        aliases[key].includes(text),
+      const role = (Object.keys(aliases) as Array<Role>).find(
+        (key) =>
+          aliases[key].includes(text) ||
+          (key === 'vatRate' &&
+            vatAliases.some((alias) => normalized(alias) === text)),
       )
       if (!role || matches[role]) continue
       const first = selected[0]!
@@ -104,11 +128,12 @@ function headerFor(line: ExtractionLine): Header | undefined {
     priceBasis: matches.priceBasis,
     unitPrice: matches.unitPrice,
     lineTotal: matches.lineTotal,
+    ...(matches.vatRate ? { vatRate: matches.vatRate } : {}),
   }
   const ordered = (Object.keys(header) as Array<Role>).sort(
-    (a, b) => header[a].x - header[b].x,
+    (a, b) => header[a]!.x - header[b]!.x,
   )
-  return ordered.join(',') ===
+  return ordered.filter((role) => role !== 'vatRate').join(',') ===
     'position,quantity,description,priceBasis,unitPrice,lineTotal'
     ? header
     : undefined
@@ -126,6 +151,8 @@ function cellItems(
     'unitPrice',
     'lineTotal',
   ]
+  if (header.vatRate) roles.push('vatRate')
+  roles.sort((a, b) => header[a]!.x - header[b]!.x)
   const cells: Record<Role | 'ambiguous', Array<DocumentTextItem>> = {
     position: [],
     quantity: [],
@@ -133,20 +160,25 @@ function cellItems(
     priceBasis: [],
     unitPrice: [],
     lineTotal: [],
+    vatRate: [],
     ambiguous: [],
   }
-  const centers = roles.map((role) => header[role].x + header[role].width / 2)
+  const centers = roles.map((role) => header[role]!.x + header[role]!.width / 2)
   for (const item of line.items) {
     const box = item.boundingBox
     if (!box || !item.text.trim()) continue
     const center = box.x + box.width / 2
-    const descriptionLeft = (centers[1]! + centers[2]!) / 2
-    const descriptionRight = (centers[2]! + centers[3]!) / 2
+    const descriptionIndex = roles.indexOf('description')
+    const descriptionLeft =
+      (centers[descriptionIndex - 1]! + centers[descriptionIndex]!) / 2
+    const descriptionRight =
+      (centers[descriptionIndex]! + centers[descriptionIndex + 1]!) / 2
     if (
       /\p{L}/u.test(item.text) &&
       box.x >= descriptionLeft &&
       box.x < descriptionRight &&
-      box.x + box.width <= (centers[3]! + centers[4]!) / 2
+      box.x + box.width <=
+        (centers[descriptionIndex + 1]! + centers[descriptionIndex + 2]!) / 2
     ) {
       cells.description.push(item)
       continue
@@ -217,9 +249,14 @@ function nextAnchorHasArticleId(
   start: number,
   header: Header,
   isOtherHeader: (line: ExtractionLine) => boolean,
+  vatAliases: ReadonlyArray<string>,
 ): boolean {
   for (const line of lines.slice(start + 1)) {
-    if (headerFor(line) || isOtherHeader(line) || hasSectionLabel(line))
+    if (
+      headerFor(line, vatAliases) ||
+      isOtherHeader(line) ||
+      hasSectionLabel(line)
+    )
       return false
     const cells = cellItems(line, header)
     if (/^\d+[.)]?$/.test(textOf(cells.position)))
@@ -232,6 +269,7 @@ function nextAnchorHasArticleId(
 export function extractPositionTables(
   context: ExtractionContext,
   isOtherHeader: (line: ExtractionLine) => boolean = () => false,
+  vatAliases: ReadonlyArray<string> = [],
 ):
   | {
       lines: Array<ExtractedValue<ExtractedLine>>
@@ -239,7 +277,8 @@ export function extractPositionTables(
       consumed: Set<string>
     }
   | undefined {
-  if (!context.lines.some((line) => headerFor(line))) return undefined
+  if (!context.lines.some((line) => headerFor(line, vatAliases)))
+    return undefined
   const result: Array<ExtractedValue<ExtractedLine>> = []
   const handledPages = new Set<number>()
   const consumed = new Set<string>()
@@ -258,7 +297,7 @@ export function extractPositionTables(
   let ambiguousContinuations: Array<FieldSource> = []
   for (const page of context.pages) {
     const lines = context.lines.filter((line) => line.page === page.number)
-    const hasHeader = lines.some((line) => headerFor(line))
+    const hasHeader = lines.some((line) => headerFor(line, vatAliases))
     if (hasHeader) handledPages.add(page.number)
     // Do not carry an open table into an unrelated page without a compatible row.
     if (!hasHeader && open && header) {
@@ -280,7 +319,7 @@ export function extractPositionTables(
       else handledPages.add(page.number)
     } else if (hasHeader) open = false
     for (const [lineIndex, line] of lines.entries()) {
-      const nextHeader = headerFor(line)
+      const nextHeader = headerFor(line, vatAliases)
       if (nextHeader) {
         if (last?.page === page.number) last = undefined
         consume(line)
@@ -314,6 +353,7 @@ export function extractPositionTables(
       consume(line)
       const price = amountMinor(textOf(cells.unitPrice)) ?? undefined
       const total = amountMinor(textOf(cells.lineTotal)) ?? undefined
+      const tax = taxBasisPoints(textOf(cells.vatRate))
       const descriptionText = textOf(cells.description)
       const codeText = header.description.articleColumn
         ? articleCodeText(cells.description)
@@ -370,6 +410,15 @@ export function extractPositionTables(
           fieldSources.unitPriceMinor = sourceFor(page.number, cells.unitPrice)
         if (cells.lineTotal.length)
           fieldSources.netAmountMinor = sourceFor(page.number, cells.lineTotal)
+        if (cells.vatRate.length) {
+          const evidence = sourceValue({ description: '' }, page, cells.vatRate)
+          fieldSources.vatRateBasisPoints = {
+            ...sourceFor(page.number, cells.vatRate),
+            ...(evidence.boundingBox
+              ? { boundingBox: evidence.boundingBox }
+              : {}),
+          }
+        }
         last = {
           value: {
             description,
@@ -384,6 +433,7 @@ export function extractPositionTables(
             ...(basis !== undefined ? { priceBasisQuantity: basis } : {}),
             ...(price !== undefined ? { unitPriceMinor: price } : {}),
             ...(total !== undefined ? { netAmountMinor: total } : {}),
+            ...(tax !== undefined ? { vatRateBasisPoints: tax } : {}),
           },
           certainty: 'medium',
           page: page.number,
@@ -421,6 +471,7 @@ export function extractPositionTables(
         !textOf(cells.priceBasis) &&
         !textOf(cells.unitPrice) &&
         !textOf(cells.lineTotal) &&
+        !textOf(cells.vatRate) &&
         !cells.ambiguous.length &&
         !articleBlockInterrupted &&
         ((last.page !== page.number && continuationPage !== page.number) ||
@@ -434,7 +485,13 @@ export function extractPositionTables(
             codeText ?? descriptionText,
           ) ||
             (codeText &&
-              !nextAnchorHasArticleId(lines, lineIndex, header, isOtherHeader)))
+              !nextAnchorHasArticleId(
+                lines,
+                lineIndex,
+                header,
+                isOtherHeader,
+                vatAliases,
+              )))
         ) {
           const ambiguous = sourceFor(page.number, cells.description)
           markAmbiguousContinuation(last, ambiguous)
@@ -490,7 +547,8 @@ export function extractPositionTables(
           textOf(cells.quantity) ||
           textOf(cells.priceBasis) ||
           textOf(cells.unitPrice) ||
-          textOf(cells.lineTotal)
+          textOf(cells.lineTotal) ||
+          textOf(cells.vatRate)
         )
           articleBlockInterrupted = true
       }

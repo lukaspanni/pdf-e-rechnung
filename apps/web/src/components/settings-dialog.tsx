@@ -3,6 +3,7 @@ import { Plus, Settings2, Trash2 } from 'lucide-react'
 import type { ExtractionSettings } from '@/lib/extraction-settings'
 import type { SellerProfile } from '@app/invoice-core'
 import {
+  defaultLineDefaults,
   normalizeSellerProfile,
   validateInvoiceNumberPatterns,
   validateSellerProfile,
@@ -30,19 +31,49 @@ export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
   const [profile, setProfile] = useState<SellerProfile>(
     settings.sellerProfile ?? {},
   )
+  const [unit, setUnit] = useState(
+    settings.lineDefaults?.unitCode ??
+      (settings.lineDefaults ? '' : (defaultLineDefaults.unitCode ?? '')),
+  )
+  const [vat, setVat] = useState(
+    settings.lineDefaults?.vatRateBasisPoints === null
+      ? ''
+      : String(
+          (settings.lineDefaults?.vatRateBasisPoints ??
+            defaultLineDefaults.vatRateBasisPoints ??
+            0) / 100,
+        ),
+  )
+  const normalizedUnit = unit.trim().toUpperCase()
+  const vatText = vat.trim().replace(',', '.')
+  const validUnit = !normalizedUnit || /^[A-Z0-9]{1,3}$/.test(normalizedUnit)
+  const validVat =
+    !vatText ||
+    (/^\d{1,3}(?:\.\d{1,2})?$/.test(vatText) && Number(vatText) <= 100)
   const errors = validateInvoiceNumberPatterns(patterns)
   const profileErrors = validateSellerProfile(profile)
   const canSave =
     errors.every((error) => error === null) &&
-    Object.keys(profileErrors).length === 0
+    Object.keys(profileErrors).length === 0 &&
+    validUnit &&
+    validVat
 
   function save() {
     if (!canSave) return
+    const lineDefaults = {
+      unitCode: normalizedUnit || null,
+      vatRateBasisPoints: vatText ? Math.round(Number(vatText) * 100) : null,
+    }
     onSave({
       invoiceNumberPatterns: patterns
         .map((pattern) => pattern.trim())
         .filter(Boolean),
       sellerProfile: normalizeSellerProfile(profile),
+      ...(settings.lineDefaults ||
+      lineDefaults.unitCode !== defaultLineDefaults.unitCode ||
+      lineDefaults.vatRateBasisPoints !== defaultLineDefaults.vatRateBasisPoints
+        ? { lineDefaults }
+        : {}),
     })
     setOpen(false)
   }
@@ -51,6 +82,13 @@ export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
     if (nextOpen) {
       setPatterns(settings.invoiceNumberPatterns)
       setProfile(settings.sellerProfile ?? {})
+      const defaults = settings.lineDefaults ?? defaultLineDefaults
+      setUnit(defaults.unitCode ?? '')
+      setVat(
+        defaults.vatRateBasisPoints === null
+          ? ''
+          : String(defaults.vatRateBasisPoints / 100),
+      )
     }
     setOpen(nextOpen)
   }
@@ -157,6 +195,55 @@ export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
               <Plus aria-hidden="true" />
               Muster hinzufügen
             </Button>
+          </div>
+        </section>
+
+        <section aria-labelledby="line-defaults-heading">
+          <h3 id="line-defaults-heading" className="mb-2 text-sm font-medium">
+            Vorschläge für fehlende Positionsangaben
+          </h3>
+          <p className="mb-3 text-sm text-stone-700">
+            Diese Werte stehen nicht im PDF und müssen für jede Position geprüft
+            werden. Feld leer lassen, um den jeweiligen Vorschlag auszuschalten.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-1">
+              <label htmlFor="settings-default-unit" className="text-sm">
+                Einheit (Code)
+              </label>
+              <Input
+                id="settings-default-unit"
+                name="settings-default-unit"
+                value={unit}
+                aria-invalid={!validUnit}
+                onChange={(event) => setUnit(event.target.value)}
+              />
+              {!validUnit && (
+                <p className="text-sm text-red-700" role="alert">
+                  Bitte einen Code mit bis zu drei Buchstaben oder Ziffern
+                  eingeben.
+                </p>
+              )}
+            </div>
+            <div className="grid gap-1">
+              <label htmlFor="settings-default-vat" className="text-sm">
+                Umsatzsteuersatz (%)
+              </label>
+              <Input
+                id="settings-default-vat"
+                name="settings-default-vat"
+                inputMode="decimal"
+                value={vat}
+                aria-invalid={!validVat}
+                onChange={(event) => setVat(event.target.value)}
+              />
+              {!validVat && (
+                <p className="text-sm text-red-700" role="alert">
+                  Bitte einen Satz von 0 bis 100 mit höchstens zwei
+                  Nachkommastellen eingeben.
+                </p>
+              )}
+            </div>
           </div>
         </section>
 

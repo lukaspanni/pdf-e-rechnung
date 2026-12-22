@@ -166,7 +166,9 @@ export function mergeEquivalentCandidates(
       alternateEvidence,
       alternateLocations: [
         ...(preferred.alternateLocations ?? []),
-        ...(other.page !== preferred.page
+        ...(other.page !== preferred.page ||
+        JSON.stringify(other.sourceItemIds) !==
+          JSON.stringify(preferred.sourceItemIds)
           ? [
               {
                 page: other.page,
@@ -204,6 +206,7 @@ export function rankCandidates(
 export function emptyInvoiceCandidates(): InvoiceExtractionCandidates {
   return {
     ibans: [],
+    bics: [],
     vatIds: [],
     dates: [],
     deliveryDates: [],

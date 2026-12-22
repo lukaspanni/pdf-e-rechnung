@@ -433,7 +433,7 @@ describe('configured invoice extraction', () => {
     expect(invalid.dates.every((date) => date.certainty !== 'high')).toBe(true)
   })
 
-  it('does not promote a date equally claimed by different roles', async () => {
+  it('offers a date equally claimed by different roles only as uncertain', async () => {
     const result = await extractWithPlugins(
       document([
         { id: 'issue', text: 'Rechnungsdatum', boundingBox: box(10, 120) },
@@ -441,11 +441,18 @@ describe('configured invoice extraction', () => {
         { id: 'date', text: '20.04.2025', boundingBox: box(90, 120) },
       ]),
     )
-    expect(result.dates).toEqual([])
+    expect(result.dates).toMatchObject([
+      { value: '2025-04-20', certainty: 'low', sourceItemIds: ['date'] },
+    ])
     expect(result.deliveryDates).toEqual([])
+    expect(mapExtractionResultToDraft(result).issueDate).toMatchObject({
+      value: '2025-04-20',
+      status: 'uncertain',
+      confidence: 'low',
+    })
   })
 
-  it('does not choose between equally close different values', async () => {
+  it('retains equally close date readings as uncertain alternatives', async () => {
     const items = [
       { id: 'number-label', text: 'Invoice No.', boundingBox: box(10, 200) },
       { id: 'number-a', text: 'INV-42', boundingBox: box(90, 200) },
@@ -457,7 +464,17 @@ describe('configured invoice extraction', () => {
     for (const ordered of [items, [...items].reverse()]) {
       const result = await extractWithPlugins(document(ordered))
       expect(result.invoiceNumbers).toEqual([])
-      expect(result.dates).toEqual([])
+      expect(result.dates).toMatchObject([
+        { value: '2025-04-20', certainty: 'low' },
+        { value: '2025-04-21', certainty: 'low' },
+      ])
+      expect(mapExtractionResultToDraft(result).issueDate).toMatchObject({
+        value: '2025-04-20',
+        status: 'uncertain',
+        alternatives: [
+          { value: '2025-04-21', source: { sourceItemIds: ['date-b'] } },
+        ],
+      })
     }
   })
 

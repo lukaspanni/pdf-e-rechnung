@@ -42,7 +42,9 @@ export { paymentAnchorIssue, reviewedInvoiceDate, selectedPaymentAnchor, synchro
 export type Money = number
 
 const money = z.number().int().safe().nonnegative()
-const vatCategory = z.enum(['S', 'Z'])
+const vatCategory = z.enum(['S', 'Z', 'E', 'AE'])
+export type VatCategory = z.infer<typeof vatCategory>
+export type ZeroVatCategory = Exclude<VatCategory, 'S'>
 const date = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -81,6 +83,7 @@ export const invoiceSchema = z
       postalCode: z.string().trim().min(1),
       city: z.string().trim().min(1),
       countryCode: country,
+      vatId: z.string().trim().min(1).optional(),
     }),
     lines: z
       .array(
@@ -103,6 +106,7 @@ export const invoiceSchema = z
           rateBasisPoints: z.number().int().min(0).max(10000),
           taxableAmountMinor: money,
           taxAmountMinor: money,
+          exemptionReason: z.string().trim().min(1).optional(),
         }),
       )
       .min(1),
@@ -144,17 +148,17 @@ export const invoiceSchema = z
     }
     if (conditions?.net?.kind === 'absolute' && invoice.payment.dueDate && conditions.net.date !== invoice.payment.dueDate)
       add(['payment', 'dueDate'], 'Fälligkeit widerspricht der Nettofrist')
-    const vatKey = (category: 'S' | 'Z', rateBasisPoints: number) =>
+    const vatKey = (category: VatCategory, rateBasisPoints: number) =>
       `${category}:${rateBasisPoints}`
     const validateVat = (
-      category: 'S' | 'Z',
+      category: VatCategory,
       rateBasisPoints: number,
       path: Array<string | number>,
     ) => {
       if (category === 'S' && rateBasisPoints < 2) {
         add(path, 'Der Regelsteuersatz muss über einem Basispunkt liegen')
       }
-      if (category === 'Z' && rateBasisPoints !== 0) {
+      if (category !== 'S' && rateBasisPoints !== 0) {
         add(path, 'Der Steuersatz muss null Basispunkte betragen')
       }
     }
@@ -199,8 +203,18 @@ export const invoiceSchema = z
         vatKey(line.vatCategory, line.vatRateBasisPoints),
       ),
     )
+    const zeroVatCategories = new Set([
+      ...invoice.lines.filter((line) => line.vatRateBasisPoints === 0).map((line) => line.vatCategory),
+      ...invoice.vatBreakdown.filter((vat) => vat.rateBasisPoints === 0).map((vat) => vat.vatCategory),
+    ])
+    if (zeroVatCategories.size > 1)
+      add(['vatBreakdown'], 'Unterschiedliche Umsatzsteuerkategorien bei 0 % werden nicht unterstützt')
     const breakdownVatKeys = new Set<string>()
     invoice.vatBreakdown.forEach((vat, index) => {
+      if ((vat.vatCategory === 'E' || vat.vatCategory === 'AE') && !vat.exemptionReason)
+        add(['vatBreakdown', index, 'exemptionReason'], 'Grund für die Steuerbefreiung bzw. Steuerschuldnerschaft angeben')
+      if (vat.vatCategory === 'AE' && !invoice.buyer.vatId)
+        add(['buyer', 'vatId'], 'Für Steuerschuldnerschaft des Leistungsempfängers die Umsatzsteuer-ID des Empfängers angeben')
       validateVat(vat.vatCategory, vat.rateBasisPoints, [
         'vatBreakdown',
         index,
@@ -429,6 +443,21 @@ export function verifyInvoiceDraft(draft: InvoiceDraft): VerifiedInvoice {
     throw new Error(
       'Fehlende PDF-Angaben zu Menge, Einheit oder Preiseinheit müssen erneut geprüft werden.',
     )
+  const hasZeroVat = invoiceLines.some((line) => resolvedField(line.vatRateBasisPoints) === 0) ||
+    draft.vatBreakdown.some((vat) => resolvedField(vat.rateBasisPoints) === 0)
+  const selectedZeroCategory = draft.zeroVatCategory
+    ? resolvedField(draft.zeroVatCategory)
+    : undefined
+  if (hasZeroVat && draft.zeroVatCategory?.value !== undefined && selectedZeroCategory === undefined)
+    throw new Error('Die Umsatzsteuerkategorie für 0 % muss geprüft werden.')
+  const zeroCategory = selectedZeroCategory ?? 'Z'
+  const exemptionReason = draft.zeroVatExemptionReason && resolvedField(draft.zeroVatExemptionReason)
+  if (hasZeroVat && (zeroCategory === 'E' || zeroCategory === 'AE') && !exemptionReason?.trim())
+    throw new Error('Bitte den Grund für die Steuerbefreiung bzw. Steuerschuldnerschaft angeben.')
+  if (hasZeroVat && (zeroCategory === 'E' || zeroCategory === 'AE') && draft.zeroVatReasonCategory?.value !== undefined && resolvedField(draft.zeroVatReasonCategory) !== zeroCategory)
+    throw new Error('Bitte den Grund für die gewählte Umsatzsteuerkategorie erneut prüfen.')
+  if (hasZeroVat && zeroCategory === 'AE' && !resolvedField(draft.buyer.vatId ?? { status: 'missing' })?.trim())
+    throw new Error('Bitte die Umsatzsteuer-ID des Empfängers für Reverse Charge angeben und prüfen.')
   const value = {
     number: resolvedField(draft.number),
     issueDate: resolvedField(draft.issueDate),
@@ -448,6 +477,7 @@ export function verifyInvoiceDraft(draft: InvoiceDraft): VerifiedInvoice {
       postalCode: resolvedField(draft.buyer.postalCode),
       city: resolvedField(draft.buyer.city),
       countryCode: resolvedField(draft.buyer.countryCode),
+      ...(hasZeroVat && zeroCategory === 'AE' ? { vatId: resolvedField(draft.buyer.vatId ?? { status: 'missing' }) } : {}),
     },
     lines: invoiceLines.map((line) => ({
       description: resolvedField(line.description),
@@ -460,18 +490,21 @@ export function verifyInvoiceDraft(draft: InvoiceDraft): VerifiedInvoice {
       netAmountMinor: resolvedField(line.netAmountMinor),
       vatCategory:
         resolvedField(line.vatRateBasisPoints) === 0
-          ? ('Z' as const)
+          ? zeroCategory
           : ('S' as const),
       vatRateBasisPoints: resolvedField(line.vatRateBasisPoints),
     })),
     vatBreakdown: draft.vatBreakdown.map((vat) => ({
       vatCategory:
         resolvedField(vat.rateBasisPoints) === 0
-          ? ('Z' as const)
+          ? zeroCategory
           : ('S' as const),
       rateBasisPoints: resolvedField(vat.rateBasisPoints),
       taxableAmountMinor: resolvedField(vat.taxableAmountMinor),
       taxAmountMinor: resolvedField(vat.taxAmountMinor),
+      ...(resolvedField(vat.rateBasisPoints) === 0 && (zeroCategory === 'E' || zeroCategory === 'AE')
+        ? { exemptionReason }
+        : {}),
     })),
     netTotalMinor: resolvedField(draft.netTotalMinor),
     taxTotalMinor: resolvedField(draft.taxTotalMinor),
@@ -537,7 +570,7 @@ export type DraftField<T> = {
   confidence?: 'low' | 'medium' | 'high'
   status: ExtractionStatus
   source?: FieldSource
-  origin?: 'settings-profile'
+  origin?: 'settings-profile' | 'settings-default'
   profileValue?: T
   profileAccountReleased?: boolean
   profileAccountIban?: string
@@ -587,6 +620,10 @@ export type InvoiceDraft = {
   currency: DraftField<string>
   seller: DraftParty
   buyer: DraftParty
+  /** One category for all 0% lines and their single VAT group. */
+  zeroVatCategory?: DraftField<ZeroVatCategory>
+  zeroVatExemptionReason?: DraftField<string>
+  zeroVatReasonCategory?: DraftField<ZeroVatCategory>
   lines: Array<{
     manualId?: string
     occurrence?: {
@@ -643,13 +680,13 @@ export function effectiveInvoiceLines(
 }
 
 const missing = <T>(): DraftField<T> => ({ status: 'missing' })
-const party = (seller = false): DraftParty => ({
+const party = (): DraftParty => ({
   name: missing(),
   street: missing(),
   postalCode: missing(),
   city: missing(),
   countryCode: missing(),
-  ...(seller ? { vatId: missing() } : {}),
+  vatId: missing(),
 })
 
 export function createInvoiceDraft(): InvoiceDraft {
@@ -659,8 +696,11 @@ export function createInvoiceDraft(): InvoiceDraft {
     deliveryDate: missing(),
     dueDate: missing(),
     currency: { value: 'EUR', status: 'missing' },
-    seller: party(true),
+    seller: party(),
     buyer: party(),
+    zeroVatCategory: missing(),
+    zeroVatExemptionReason: missing(),
+    zeroVatReasonCategory: missing(),
     lines: [],
     vatBreakdown: [],
     netTotalMinor: missing(),
@@ -728,6 +768,16 @@ export function validateInvoiceDraft(
   draft: InvoiceDraft,
 ): Array<DraftValidationIssue> {
   const issues: Array<DraftValidationIssue> = []
+  const hasZeroVat = effectiveInvoiceLines(draft).some((line) => line.vatRateBasisPoints.value === 0) || draft.vatBreakdown.some((vat) => vat.rateBasisPoints.value === 0)
+  const category = draft.zeroVatCategory?.value ?? 'Z'
+  if (hasZeroVat && draft.zeroVatCategory?.value !== undefined && resolvedField(draft.zeroVatCategory) === undefined)
+    issues.push({ path: 'zeroVatCategory', message: 'Umsatzsteuerkategorie für 0 % prüfen', severity: 'error' })
+  if (hasZeroVat && (category === 'E' || category === 'AE') && (!draft.zeroVatExemptionReason || !resolvedField(draft.zeroVatExemptionReason)?.trim()))
+    issues.push({ path: 'zeroVatExemptionReason', message: 'Grund für die Steuerbefreiung bzw. Steuerschuldnerschaft angeben und prüfen', severity: 'error' })
+  if (hasZeroVat && (category === 'E' || category === 'AE') && draft.zeroVatReasonCategory?.value !== undefined && resolvedField(draft.zeroVatReasonCategory) !== category)
+    issues.push({ path: 'zeroVatExemptionReason', message: 'Grund für die gewählte Umsatzsteuerkategorie erneut prüfen', severity: 'error' })
+  if (hasZeroVat && category === 'AE' && (!draft.buyer.vatId || !resolvedField(draft.buyer.vatId)?.trim()))
+    issues.push({ path: 'buyer.vatId', message: 'Umsatzsteuer-ID des Empfängers für Reverse Charge angeben und prüfen', severity: 'error' })
   if (paymentDeadlineRequired(draft.grossTotalMinor.value, draft.dueDate.value, draft.payment.terms.value))
     issues.push({ path: 'payment.terms', message: 'BR-CO-25: Bei positivem Zahlbetrag Fälligkeit oder Zahlungsbedingungen angeben.', severity: 'error' })
   const parsedPayment = parsePaymentConditions(draft.payment.terms.value ?? '')

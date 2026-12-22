@@ -1,6 +1,4 @@
 import {
-  affirmSellerProfile,
-  canAffirmSellerProfile,
   profileAssociationIsCurrent,
   profileSellerReleaseIsCurrent,
   releaseProfileSeller,
@@ -27,10 +25,43 @@ export function InvoiceParties({
   update: UpdateInvoiceField
   applyUpdate: ApplyInvoiceUpdate
 }) {
+  const profileFields = [
+    ['Name', draft.seller.name, sellerProfile.name],
+    ['Straße', draft.seller.street, sellerProfile.street],
+    ['PLZ', draft.seller.postalCode, sellerProfile.postalCode],
+    ['Ort', draft.seller.city, sellerProfile.city],
+    ['Land', draft.seller.countryCode, sellerProfile.countryCode],
+    ['USt-IdNr.', draft.seller.vatId, sellerProfile.vatId],
+    ['IBAN', draft.payment.iban, sellerProfile.iban],
+    ['BIC', draft.payment.bic, sellerProfile.bic],
+  ] as const
+  const conflicts = profileFields.filter(([label, field, expected]) => {
+    const value = field?.value?.trim()
+    if (!value || !expected?.trim()) return false
+    const normalize = (text: string) =>
+      label === 'IBAN' || label === 'BIC'
+        ? text.replace(/\s/g, '').toUpperCase()
+        : text.trim()
+    return normalize(value) !== normalize(expected)
+  })
+  const bic = draft.payment.bic
+  const normalizedIban = draft.payment.iban.value
+    ?.replace(/\s/g, '')
+    .toUpperCase()
+  const unpairedProfileBic = Boolean(
+    bic?.origin === 'settings-profile' &&
+    bic.value &&
+    (bic.profileValue === undefined ||
+      bic.value.replace(/\s/g, '').toUpperCase() ===
+        bic.profileValue.replace(/\s/g, '').toUpperCase()) &&
+    bic.profileAccountIban &&
+    normalizedIban !== bic.profileAccountIban.replace(/\s/g, '').toUpperCase(),
+  )
   return (
     <>
       <Section title="Rechnungssteller" columns={1}>
         {(Object.values(sellerProfile).some(Boolean) ||
+          unpairedProfileBic ||
           Object.values(draft.seller).some(
             (field) =>
               field.origin === 'settings-profile' &&
@@ -38,28 +69,26 @@ export function InvoiceParties({
                 !profileSellerReleaseIsCurrent(draft)),
           )) && (
           <div className="text-xs font-normal text-stone-700">
-            {profileAssociationIsCurrent(draft)
-              ? 'Einstellungsprofil für diese Rechnung zugeordnet. Vorgeschlagene Werte einzeln prüfen.'
-              : 'Profil nicht zugeordnet: Angaben prüfen; bei Abweichungen manuell eingeben.'}
-            {!profileAssociationIsCurrent(draft) &&
-              Object.values(sellerProfile).some(Boolean) && (
-                <Button
-                  id="invoice-profile-associate"
-                  name="invoice-profile-associate"
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="mt-2"
-                  disabled={!canAffirmSellerProfile(draft, sellerProfile)}
-                  onClick={() =>
-                    applyUpdate((current) =>
-                      affirmSellerProfile(current, sellerProfile),
-                    )
-                  }
-                >
-                  Diesen Rechnungssteller dem Profil zuordnen
-                </Button>
-              )}
+            Vorgeschlagene Werte aus den Einstellungen einzeln prüfen.
+            {conflicts.length > 0 && (
+              <div className="mt-2 text-amber-800">
+                Abweichungen von den Einstellungen:
+                <ul>
+                  {conflicts.map(([label, field, expected]) => (
+                    <li key={label}>
+                      {label}: {field?.value} (Einstellungen: {expected})
+                    </li>
+                  ))}
+                </ul>
+                Angaben prüfen und bei Bedarf ändern oder manuell übernehmen.
+              </div>
+            )}
+            {unpairedProfileBic && (
+              <div className="mt-2 text-amber-800">
+                Die BIC aus den Einstellungen gehört zu einer anderen IBAN. BIC
+                ändern oder entfernen, bevor die Kontodaten übernommen werden.
+              </div>
+            )}
             {!profileAssociationIsCurrent(draft) &&
               Object.values(draft.seller).some(
                 (field) =>

@@ -1,9 +1,11 @@
 import { Plus, Trash2 } from 'lucide-react'
 import {
+  confirmDraftField,
   confirmRetainedVatCopy,
+  editDraftField,
   retainedVatCopyConflict,
 } from '@app/invoice-core'
-import { Field, Section } from './invoice-editor-field'
+import { Field, Section, fieldId } from './invoice-editor-field'
 import type { InvoiceDraft } from '@app/invoice-core'
 import type {
   ApplyInvoiceUpdate,
@@ -37,6 +39,10 @@ export function InvoiceTotals({
         },
       ],
     }))
+  const hasZeroVat =
+    draft.lines.some((line) => line.vatRateBasisPoints.value === 0) ||
+    draft.vatBreakdown.some((vat) => vat.rateBasisPoints.value === 0)
+  const zeroCategory = draft.zeroVatCategory?.value ?? 'Z'
   return (
     <>
       <section className="border-b border-stone-200 px-4 py-4">
@@ -53,6 +59,140 @@ export function InvoiceTotals({
             <Plus /> Umsatzsteuer hinzufügen
           </Button>
         </div>
+        {hasZeroVat && (
+          <div className="mb-3 grid gap-2 text-xs text-stone-700">
+            <label htmlFor={fieldId('zeroVatCategory')} className="font-medium">
+              Umsatzsteuerkategorie für alle 0-%-Positionen
+            </label>
+            <select
+              id={fieldId('zeroVatCategory')}
+              name={fieldId('zeroVatCategory')}
+              className="h-8 w-full max-w-72 rounded-md border border-stone-300 bg-white px-2"
+              value={zeroCategory}
+              onChange={(event) => {
+                const category = event.currentTarget.value
+                if (category !== 'Z' && category !== 'E' && category !== 'AE')
+                  return
+                applyUpdate((current) => ({
+                  ...current,
+                  zeroVatCategory: editDraftField(
+                    current.zeroVatCategory ?? { status: 'missing' },
+                    category,
+                  ),
+                  ...(current.zeroVatExemptionReason?.value &&
+                  !current.zeroVatReasonCategory?.value
+                    ? {
+                        zeroVatReasonCategory: editDraftField(
+                          current.zeroVatReasonCategory ?? {
+                            status: 'missing',
+                          },
+                          current.zeroVatCategory?.value ?? 'Z',
+                        ),
+                      }
+                    : {}),
+                }))
+              }}
+            >
+              <option value="Z">0 % – Nullsteuersatz</option>
+              <option value="E">Steuerbefreit</option>
+              <option value="AE">
+                Steuerschuldnerschaft des Empfängers (Reverse Charge)
+              </option>
+            </select>
+            {draft.zeroVatCategory?.value !== undefined &&
+              draft.zeroVatCategory.status !== 'user-edited' &&
+              draft.zeroVatCategory.status !== 'user-confirmed' && (
+                <Button
+                  id="invoice-zero-vat-category-confirm"
+                  name="invoice-zero-vat-category-confirm"
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    applyUpdate((current) =>
+                      current.zeroVatCategory?.value === zeroCategory
+                        ? {
+                            ...current,
+                            zeroVatCategory: confirmDraftField(
+                              current.zeroVatCategory,
+                            ),
+                          }
+                        : current,
+                    )
+                  }
+                >
+                  Kategorie bestätigen
+                </Button>
+              )}
+            <p>
+              Die Auswahl gilt für alle 0-%-Positionen und deren Steuergruppe.
+              Unterschiedliche Kategorien bei 0 % können nicht zusammen erfasst
+              werden.
+            </p>
+            {(zeroCategory === 'E' || zeroCategory === 'AE') && (
+              <>
+                <Field
+                  label="Grund für Steuerbefreiung bzw. Steuerschuldnerschaft"
+                  {...bind(
+                    'zeroVatExemptionReason',
+                    draft.zeroVatExemptionReason ?? { status: 'missing' },
+                  )}
+                  onChange={(value) =>
+                    applyUpdate((current) => ({
+                      ...current,
+                      zeroVatExemptionReason: editDraftField(
+                        current.zeroVatExemptionReason ?? { status: 'missing' },
+                        value,
+                      ),
+                      zeroVatReasonCategory: editDraftField(
+                        current.zeroVatReasonCategory ?? { status: 'missing' },
+                        current.zeroVatCategory?.value ?? 'Z',
+                      ),
+                    }))
+                  }
+                />
+                {draft.zeroVatExemptionReason?.value &&
+                  draft.zeroVatReasonCategory?.value &&
+                  draft.zeroVatReasonCategory.value !== zeroCategory && (
+                    <Button
+                      id="invoice-zero-vat-reason-confirm"
+                      name="invoice-zero-vat-reason-confirm"
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        applyUpdate((current) =>
+                          current.zeroVatCategory?.value !== zeroCategory
+                            ? current
+                            : {
+                                ...current,
+                                zeroVatReasonCategory: editDraftField(
+                                  current.zeroVatReasonCategory ?? {
+                                    status: 'missing',
+                                  },
+                                  zeroCategory,
+                                ),
+                              },
+                        )
+                      }
+                    >
+                      Grund für diese Kategorie übernehmen
+                    </Button>
+                  )}
+              </>
+            )}
+            {zeroCategory === 'AE' && (
+              <Field
+                label="Umsatzsteuer-ID des Empfängers"
+                {...bind(
+                  'buyer.vatId',
+                  draft.buyer.vatId ?? { status: 'missing' },
+                )}
+                onChange={(value) => update('buyer.vatId', value)}
+              />
+            )}
+          </div>
+        )}
         {draft.vatBreakdown.map((vat, index) => (
           <div
             className="mb-3 grid grid-cols-2 gap-2 border-b border-stone-200 pb-3"

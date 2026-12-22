@@ -40,6 +40,24 @@ function field<T>(item?: ExtractedValue<T>): DraftField<T> {
     : { status: 'missing' }
 }
 
+/** Keep other readings available to the reviewer with their own PDF evidence. */
+function fieldWithAlternatives<T>(
+  items: ReadonlyArray<ExtractedValue<T>>,
+): DraftField<T> {
+  const [selected, ...others] = items
+  const result = field(selected)
+  if (others.length)
+    result.alternatives = others.map((item) => {
+      const source = field(item).source
+      return {
+        value: item.value,
+        ...(item.label ? { label: item.label } : {}),
+        ...(source ? { source } : {}),
+      }
+    })
+  return result
+}
+
 function amountField(
   candidates: Array<ExtractedValue<ExtractedAmount>>,
 ): DraftField<number> {
@@ -66,25 +84,52 @@ function amountField(
 
 function applyAddress(
   target: InvoiceDraft['seller'] | InvoiceDraft['buyer'],
-  block?: ExtractedValue<Array<string>>,
+  blocks: ReadonlyArray<ExtractedValue<Array<string>>>,
 ) {
+  const [first, ...others] = blocks
+  const block =
+    first && blocks.length > 1
+      ? { ...first, certainty: 'low' as const }
+      : first
   if (!block) return
-  const [name, ...address] = block.value
-  const street = address.slice(0, -1).join(', ')
-  const cityLine = address.at(-1)
-  if (name) target.name = field({ ...block, value: name })
-  if (street) target.street = field({ ...block, value: street })
-  const city = cityLine?.match(/^(\d{4,6})\s+(.+)/)
-  if (city?.[1] && city[2]) {
-    target.postalCode = field({ ...block, value: city[1] })
-    target.city = field({ ...block, value: city[2] })
+  const parts = (item: ExtractedValue<Array<string>>) => {
+    const [name, ...address] = item.value
+    const city = address.at(-1)?.match(/^(\d{4,6})\s+(.+)/)
+    return {
+      name,
+      street: address.slice(0, -1).join(', '),
+      postalCode: city?.[1],
+      city: city?.[2],
+      countryCode: item.addressCountryCode,
+    }
   }
-  if (block.addressCountryCode)
-    target.countryCode = field({
-      ...block,
-      value: block.addressCountryCode,
-      certainty: 'medium',
+  const selected = parts(block)
+  for (const key of [
+    'name',
+    'street',
+    'postalCode',
+    'city',
+    'countryCode',
+  ] as const) {
+    const value = selected[key]
+    if (!value) continue
+    const alternatives = others.flatMap((item) => {
+      const alternative = parts(item)[key]
+      return alternative && alternative !== value
+        ? [{ ...item, value: alternative }]
+        : []
     })
+    target[key] = fieldWithAlternatives([
+      {
+        ...block,
+        value,
+        ...(key === 'countryCode' && block.certainty === 'high'
+          ? { certainty: 'medium' as const }
+          : {}),
+      },
+      ...alternatives,
+    ])
+  }
 }
 
 /** Maps configured extraction evidence into an intentionally incomplete review draft. */
@@ -98,26 +143,30 @@ export function mapExtractionResultToDraft(
   ).candidates
   const draft = createInvoiceDraft()
   draft.number = field(candidates.invoiceNumbers[0])
-  draft.issueDate = field(candidates.dates[0])
+  draft.issueDate = fieldWithAlternatives(candidates.dates)
   draft.deliveryDate = field(candidates.deliveryDates[0])
   draft.dueDate = field(candidates.dueDates[0])
   draft.currency = field(candidates.currencies[0])
   draft.netTotalMinor = amountField(candidates.netTotals)
   draft.taxTotalMinor = amountField(candidates.taxTotals)
   draft.grossTotalMinor = amountField(candidates.grossTotals)
-  draft.payment.iban = field(candidates.ibans[0])
+  // A printed identifier establishes its syntax, not the account owner.
+  const accountField = (item?: ExtractedValue<string>) =>
+    field(item?.certainty === 'high' ? { ...item, certainty: 'medium' } : item)
+  draft.payment.iban = accountField(candidates.ibans[0])
+  draft.payment.bic = accountField(candidates.bics?.[0])
   draft.payment.terms = field(candidates.paymentTerms[0])
-  draft.seller.vatId = field(candidates.vatIds[0])
-  applyAddress(
-    draft.seller,
-    candidates.sellerBlocks.length === 1
-      ? candidates.sellerBlocks[0]
-      : undefined,
+  const vatId = candidates.vatIds[0]
+  draft.seller.vatId = field(
+    vatId?.certainty === 'high' &&
+      !/\b(?:seller|supplier|vendor|verkäufer|lieferant|rechnungssteller)\b/i.test(
+        vatId.label ?? '',
+      )
+      ? { ...vatId, certainty: 'medium' }
+      : vatId,
   )
-  applyAddress(
-    draft.buyer,
-    candidates.buyerBlocks.length === 1 ? candidates.buyerBlocks[0] : undefined,
-  )
+  applyAddress(draft.seller, candidates.sellerBlocks)
+  applyAddress(draft.buyer, candidates.buyerBlocks)
   const lineField = <T>(
     line: ExtractedValue<ExtractedLine>,
     key: keyof ExtractedLine,
@@ -372,22 +421,35 @@ export function mapExtractionResultToDraft(
         if (key in old) {
           const nextValue = (current as Record<string, unknown>)[key]
           const previousValue = (old as Record<string, unknown>)[key]
-          if (key === 'issueDate' && nextValue && previousValue &&
-            typeof nextValue === 'object' && typeof previousValue === 'object' &&
-            'value' in nextValue && 'status' in previousValue &&
-            (previousValue.status === 'user-edited' || previousValue.status === 'user-confirmed') &&
-            (('value' in previousValue && nextValue.value === previousValue.value) ||
-              ('extractedValue' in previousValue && nextValue.value === previousValue.extractedValue))) {
-            (current as Record<string, unknown>)[key] = previousValue
+          if (
+            key === 'issueDate' &&
+            nextValue &&
+            previousValue &&
+            typeof nextValue === 'object' &&
+            typeof previousValue === 'object' &&
+            'value' in nextValue &&
+            'status' in previousValue &&
+            (previousValue.status === 'user-edited' ||
+              previousValue.status === 'user-confirmed') &&
+            (('value' in previousValue &&
+              nextValue.value === previousValue.value) ||
+              ('extractedValue' in previousValue &&
+                nextValue.value === previousValue.extractedValue))
+          ) {
+            ;(current as Record<string, unknown>)[key] = previousValue
             continue
           }
-          (current as Record<string, unknown>)[key] = preserveUserFields(
+          ;(current as Record<string, unknown>)[key] = preserveUserFields(
             nextValue,
             previousValue,
             isLineField ||
-              ['issueDate', 'terms', 'netTotalMinor', 'taxTotalMinor', 'grossTotalMinor'].includes(
-                key,
-              ),
+              [
+                'issueDate',
+                'terms',
+                'netTotalMinor',
+                'taxTotalMinor',
+                'grossTotalMinor',
+              ].includes(key),
           )
         }
       }

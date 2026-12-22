@@ -65,6 +65,9 @@ export function InvoiceReview({
       rateBasisPoints: 'Umsatzsteuersatz',
       taxableAmountMinor: 'Nettobetrag',
       taxAmountMinor: 'Steuerbetrag',
+      zeroVatCategory: 'Umsatzsteuerkategorie für 0 %',
+      zeroVatExemptionReason:
+        'Grund für Steuerbefreiung bzw. Steuerschuldnerschaft',
       netTotalMinor: 'Nettosumme',
       taxTotalMinor: 'Umsatzsteuer gesamt',
       grossTotalMinor: 'Bruttosumme',

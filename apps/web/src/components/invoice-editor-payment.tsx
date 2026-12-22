@@ -91,6 +91,16 @@ export function InvoicePayment({
     })
   const accountIban = draft.payment.iban.value?.replace(/\s/g, '').toUpperCase()
   const bic = draft.payment.bic
+  // Keep this check aligned with profileBicMismatch in invoice-core.
+  const profileBicMismatch = Boolean(
+    bic?.origin === 'settings-profile' &&
+    bic.value &&
+    (bic.profileValue === undefined ||
+      bic.value.replace(/\s/g, '').toUpperCase() ===
+        bic.profileValue.replace(/\s/g, '').toUpperCase()) &&
+    bic.profileAccountIban &&
+    accountIban !== bic.profileAccountIban.replace(/\s/g, '').toUpperCase(),
+  )
   const needsBicPairing = Boolean(
     bic?.origin === 'settings-profile' &&
     bic.value &&
@@ -110,35 +120,42 @@ export function InvoicePayment({
             oder Zahlungsbedingung angeben (BR-CO-25).
           </div>
         )}
-      {(([draft.payment.iban, draft.payment.bic].some(
-        (field) =>
-          field?.origin === 'settings-profile' &&
-          (!field.profileAccountReleased ||
-            !profileAccountReleaseIsCurrent(draft)) &&
-          field.status !== 'profile-suggested' &&
-          field.value,
-      ) &&
-        !profileAssociationIsCurrent(draft)) ||
-        needsBicPairing) && (
+      {profileBicMismatch ? (
         <div className="text-xs font-normal text-amber-800 sm:col-span-2">
-          Die Kontozuordnung ist nicht mehr gültig. Profil erneut zuordnen oder
-          die Kontodaten ausdrücklich manuell übernehmen.
-          <Button
-            id="invoice-account-manual"
-            name="invoice-account-manual"
-            type="button"
-            size="sm"
-            variant="outline"
-            className="mt-2"
-            onClick={() =>
-              applyUpdate((current) =>
-                releaseProfileAccount(current, sellerProfile),
-              )
-            }
-          >
-            Kontodaten als zusammengehörig manuell bestätigen
-          </Button>
+          Die BIC aus den Einstellungen gehört nicht zur aktuellen IBAN. Bitte
+          die BIC ändern oder entfernen, bevor die Kontodaten bestätigt werden.
         </div>
+      ) : (
+        (([draft.payment.iban, draft.payment.bic].some(
+          (field) =>
+            field?.origin === 'settings-profile' &&
+            (!field.profileAccountReleased ||
+              !profileAccountReleaseIsCurrent(draft)) &&
+            field.status !== 'profile-suggested' &&
+            field.value,
+        ) &&
+          !profileAssociationIsCurrent(draft)) ||
+          needsBicPairing) && (
+          <div className="text-xs font-normal text-amber-800 sm:col-span-2">
+            Die Kontozuordnung ist nicht mehr gültig. Kontodaten prüfen und
+            ausdrücklich manuell übernehmen.
+            <Button
+              id="invoice-account-manual"
+              name="invoice-account-manual"
+              type="button"
+              size="sm"
+              variant="outline"
+              className="mt-2"
+              onClick={() =>
+                applyUpdate((current) =>
+                  releaseProfileAccount(current, sellerProfile),
+                )
+              }
+            >
+              Kontodaten als zusammengehörig manuell bestätigen
+            </Button>
+          </div>
+        )
       )}
       <Field
         label="IBAN"

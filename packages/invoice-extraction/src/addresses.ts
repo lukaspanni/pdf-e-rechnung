@@ -62,8 +62,12 @@ function occurrence(
 }
 
 function headingRole(text: string): Role | undefined {
-  if (!headingPattern.test(text)) return undefined
-  return /^(?:buyer|bill\s*to|rechnungsempfänger)/i.test(text)
+  const additional =
+    /^(?:invoice\s+recipient|billing\s+address|rechnungsanschrift|rechnungsadresse|invoice\s+issuer|rechnungsaussteller)\s*:?$/i
+  if (!headingPattern.test(text) && !additional.test(text)) return undefined
+  return /^(?:buyer|bill\s*to|rechnungsempfänger|invoice\s+recipient|billing\s+address|rechnungsanschrift|rechnungsadresse)/i.test(
+    text,
+  )
     ? 'buyer'
     : 'seller'
 }
@@ -91,6 +95,7 @@ function discover(page: DocumentPage): Array<Occurrence> {
     let above = adjacentLine(lines, street, 'above')
     while (
       above &&
+      !headingRole(above.text) &&
       plausibleName(above.text) &&
       !(
         names.length > 0 &&
@@ -257,7 +262,8 @@ function candidate(group: Group): ExtractedValue<Array<string>> {
     group.occurrences.find((item) => item.role) ?? group.occurrences[0]!
   return {
     value: representative.value,
-    certainty: 'medium',
+    // A positional or unlabelled role is a proposal, not an association.
+    certainty: representative.label ? 'medium' : 'low',
     page: representative.evidence.page,
     sourceText: representative.evidence.sourceText,
     sourceItemIds: representative.evidence.sourceItemIds,
@@ -297,7 +303,7 @@ function orderedPair(a: Group, b: Group): [Group, Group] | undefined {
   return undefined
 }
 
-/** Unassigned discoveries remain available to callers without populating a draft party. */
+/** Preserve unassigned discoveries even when offering a tentative party prefill. */
 export function extractAddressBlocks(context: ExtractionContext) {
   const occurrences = context.pages.flatMap((page) => {
     const blocks = discover(page)
@@ -323,6 +329,23 @@ export function extractAddressBlocks(context: ExtractionContext) {
       assigned.add(pair[0])
       assigned.add(pair[1])
     }
+  }
+  // When geometry cannot establish a role, still offer a deterministic,
+  // reviewable prefill. Keep the same groups in unassigned for evidence and
+  // avoid assigning one physical occurrence to both parties.
+  const remaining = generic.filter((group) => !assigned.has(group))
+  if (!seller.length && !buyer.length && remaining.length > 1) {
+    const first = remaining[0]!
+    const second = remaining.find(
+      (group) => !sameAddress(first.occurrences[0]!, group.occurrences[0]!),
+    )
+    if (second) {
+      seller.push(first)
+      buyer.push(second)
+    } else buyer.push(first)
+  } else {
+    if (!buyer.length && remaining[0]) buyer.push(remaining[0])
+    else if (!seller.length && remaining[0]) seller.push(remaining[0])
   }
   return {
     seller: seller.map(candidate),

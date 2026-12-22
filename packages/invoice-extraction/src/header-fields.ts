@@ -1,4 +1,5 @@
-import type { BoundingBox, DocumentPage, DocumentTextItem } from '@app/pdf-core'
+import { association, evidence } from './header-geometry'
+import type { DocumentPage, DocumentTextItem } from '@app/pdf-core'
 import type { ExtractionContext } from './context'
 import type { ExtractedValue } from './contracts'
 
@@ -12,6 +13,8 @@ const deliveryLabel =
 const dueLabel =
   /\b(?:due\s*date|zahlbar\s*(?:bis|am)|fällig(?:keitsdatum)?)\b/i
 const genericDateLabel = /^(?:datum\s*:?\s*$|datum(?:\s*:\s*|\s+)(?=\d))/i
+const otherDateLabel =
+  /\b(?:order\s*date|purchase\s*date|bestell(?:ungs)?datum|auftragsdatum|buchungsdatum|booking\s*date|document\s*date|belegdatum|vertragsdatum|contract\s*date)\b/i
 const invoiceHeading = /^(?:rechnung|invoice)\s*[:#-]?\s*$/i
 const slipHeading = /^(?:lieferschein|delivery\s*(?:note|slip))\s*:?\s*$/i
 const slipReference = /\b(?:lieferschein|delivery\s*(?:note|slip))\b/i
@@ -21,49 +24,6 @@ const datePattern = /\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-]\d{4})\b/g
 const currencyPattern = /(?:\b(?:EUR|USD|GBP|CHF)\b|€|\$|£)/gi
 const amountPattern =
   /(?<![\w./])(?:\d{1,3}(?:[.\s,]\d{3})+|\d+)(?:[,.]\d{2})?(?![.\d%])/g
-
-function evidence<T>(
-  value: T,
-  page: DocumentPage,
-  item: DocumentTextItem,
-): ExtractedValue<T> {
-  return {
-    value,
-    certainty: 'medium',
-    page: page.number,
-    sourceText: item.text,
-    sourceItemIds: [item.id],
-    ...(item.boundingBox ? { boundingBox: item.boundingBox } : {}),
-  }
-}
-
-// PDF boxes use bottom-left coordinates. Pair only a right-hand value on the
-// same row or a value immediately below the label in the same column.
-function association(
-  label: BoundingBox | undefined,
-  value: BoundingBox | undefined,
-): number | undefined {
-  if (!label || !value) return undefined
-  const labelCenter = label.y + label.height / 2
-  const valueCenter = value.y + value.height / 2
-  const rowTolerance = Math.max(4, Math.min(label.height, value.height) * 0.6)
-  const vertical = Math.abs(labelCenter - valueCenter)
-  const horizontalGap = Math.max(0, value.x - (label.x + label.width))
-  if (vertical <= rowTolerance && value.x >= label.x && horizontalGap <= 90)
-    return vertical * 2 + horizontalGap
-  const verticalGap = label.y - (value.y + value.height)
-  const overlap =
-    Math.min(label.x + label.width, value.x + value.width) -
-    Math.max(label.x, value.x)
-  if (
-    valueCenter < labelCenter &&
-    verticalGap >= -rowTolerance &&
-    verticalGap <= 24 &&
-    (overlap > 0 || Math.abs(label.x - value.x) <= 12)
-  )
-    return 40 + Math.max(0, verticalGap) * 2 + Math.abs(label.x - value.x)
-  return undefined
-}
 
 function sectionHeading(page: DocumentPage, item: DocumentTextItem) {
   if (!item.boundingBox) return undefined
@@ -286,6 +246,11 @@ export function extractHeaderDates(
       dueLabel.test(item.text) ||
       genericDateLabel.test(item.text.trim())
     const dateLabels = page.textItems.filter(isLabel)
+    const isCompetingLabel = (item: DocumentTextItem) =>
+      isLabel(item) ||
+      otherDateLabel.test(item.text) ||
+      referenceLabel.test(item.text.trim()) ||
+      invoiceNumberLabelPattern.test(item.text.trim())
     for (const label of dateLabels) {
       const isIssue = issueLabel.test(label.text)
       const isDelivery = deliveryLabel.test(label.text)
@@ -318,6 +283,7 @@ export function extractHeaderDates(
             association(label.boundingBox, entry.item.boundingBox) !== undefined
           )
             used.add(entry.item.id)
+      let ambiguous: ReadonlyArray<DocumentTextItem> = []
       const paired = inline
         ? { ...inline, score: 0 }
         : bestValue(
@@ -326,10 +292,61 @@ export function extractHeaderDates(
             values.filter(
               (entry) => (dateCounts.get(entry.item.id) ?? 0) === 1,
             ),
-            isLabel,
-            (items) => items.forEach((item) => used.add(item.id)),
+            isCompetingLabel,
+            (items) => {
+              ambiguous = items
+            },
           )
-      if (!paired) continue
+      if (!paired) {
+        // A collision is still useful as a reviewable issue-date proposal, but
+        // never as a confident association or an unconditional due/delivery date.
+        if (isIssue && !inline) {
+          const uncertain = values
+            .flatMap((entry) => {
+              if (
+                (dateCounts.get(entry.item.id) ?? 0) !== 1 ||
+                isCompetingLabel(entry.item)
+              )
+                return []
+              const score = association(
+                label.boundingBox,
+                entry.item.boundingBox,
+              )
+              if (score === undefined) return []
+              const other = Math.min(
+                ...page.textItems.flatMap((candidate) => {
+                  if (candidate.id === label.id || !isCompetingLabel(candidate))
+                    return []
+                  const distance = association(
+                    candidate.boundingBox,
+                    entry.item.boundingBox,
+                  )
+                  return distance === undefined ? [] : [distance]
+                }),
+              )
+              return ambiguous.some((item) => item.id === entry.item.id) ||
+                other === score
+                ? [{ ...entry, score }]
+                : []
+            })
+            .sort(
+              (a, b) =>
+                a.score - b.score ||
+                (a.item.boundingBox?.x ?? 0) - (b.item.boundingBox?.x ?? 0) ||
+                a.item.id.localeCompare(b.item.id),
+            )
+          for (const entry of uncertain) {
+            used.add(entry.item.id)
+            dates.push({
+              ...evidence(entry.value, page, entry.item),
+              certainty: 'low',
+              label: label.text,
+              labelDistance: 500 + entry.score,
+            })
+          }
+        }
+        continue
+      }
       used.add(paired.item.id)
       const item = {
         ...evidence(paired.value, page, paired.item),
@@ -371,12 +388,40 @@ export function extractHeaderDates(
             genericDateLabel.test(item.text.trim()),
           ))
       )
-        dates.push(evidence(entry.value, page, entry.item))
+        dates.push({
+          ...evidence(entry.value, page, entry.item),
+          certainty: 'low',
+          labelDistance:
+            otherDateLabel.test(entry.item.text) ||
+            page.textItems.some(
+              (label) =>
+                otherDateLabel.test(label.text) &&
+                association(label.boundingBox, entry.item.boundingBox) !==
+                  undefined,
+            )
+              ? 2000
+              : headerContext(page, entry.item)
+                ? 1000
+                : 1500,
+        })
   }
+  if (
+    new Set(
+      dates
+        .filter((item) => item.certainty === 'high')
+        .map((item) => item.value),
+    ).size > 1
+  )
+    for (const item of dates)
+      if (item.certainty === 'high') item.certainty = 'medium'
   dates.sort(
     (a, b) =>
       Number(b.certainty === 'high') - Number(a.certainty === 'high') ||
-      (a.labelDistance ?? Infinity) - (b.labelDistance ?? Infinity),
+      (a.labelDistance ?? Infinity) - (b.labelDistance ?? Infinity) ||
+      a.page - b.page ||
+      (b.boundingBox?.y ?? 0) - (a.boundingBox?.y ?? 0) ||
+      (a.boundingBox?.x ?? 0) - (b.boundingBox?.x ?? 0) ||
+      (a.sourceItemIds[0] ?? '').localeCompare(b.sourceItemIds[0] ?? ''),
   )
   return { dates, deliveryDates, dueDates }
 }

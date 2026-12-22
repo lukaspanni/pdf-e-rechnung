@@ -23,7 +23,11 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { validatePdfFile } from '@/lib/pdf'
 import { SettingsDialog } from '@/components/settings-dialog'
-import { reconcileExtraction } from '@/lib/reconcile-extraction'
+import {
+  applyInvoiceDefaults,
+  localCalendarDate,
+  reconcileInvoiceDefaults,
+} from '@/lib/invoice-defaults'
 import { eInvoiceGenerator } from '@/lib/configured-einvoice-generator'
 import {
   ResizableHandle,
@@ -129,10 +133,16 @@ export function Home({
           setExtractionError(true)
         } else if (isCurrent() && result.draft) {
           const extracted = result.draft
+          const today = localCalendarDate(new Date())
           setDraft((current) =>
             isCurrent()
               ? applySellerProfile(
-                  reconcileExtraction(extracted, current),
+                  reconcileInvoiceDefaults(
+                    extracted,
+                    current,
+                    settingsRef.current,
+                    today,
+                  ),
                   settingsRef.current.sellerProfile ?? {},
                 )
               : current,
@@ -167,9 +177,13 @@ export function Home({
     }
     settingsRef.current = normalized
     setSettings(normalized)
+    const today = localCalendarDate(new Date())
     setDraft((current) =>
       current
-        ? applySellerProfile(current, normalized.sellerProfile ?? {})
+        ? applySellerProfile(
+            applyInvoiceDefaults(current, normalized, today),
+            normalized.sellerProfile ?? {},
+          )
         : null,
     )
   }, [])
@@ -420,16 +434,21 @@ export function Home({
                             key={fileGeneration}
                             draft={draft}
                             onChange={setDraft}
-                            onUpdate={(update) =>
+                            onUpdate={(update) => {
+                              const today = localCalendarDate(new Date())
                               setDraft((current) =>
                                 current
                                   ? applySellerProfile(
-                                      update(current),
+                                      applyInvoiceDefaults(
+                                        update(current),
+                                        settingsRef.current,
+                                        today,
+                                      ),
                                       settingsRef.current.sellerProfile ?? {},
                                     )
                                   : current,
                               )
-                            }
+                            }}
                             sellerProfile={settings.sellerProfile ?? {}}
                             viewerController={viewerRef.current}
                             canGenerate={Boolean(verifiedInvoice)}

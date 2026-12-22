@@ -37,6 +37,7 @@ export { defaultLineItemHeaderProfiles } from './line-items'
 
 export {
   normalizeCurrency,
+  normalizeBic,
   normalizeIban,
   normalizeVatId,
   parseAmount,

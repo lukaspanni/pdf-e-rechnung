@@ -176,6 +176,7 @@ function candidate(
   sourceText: string,
   sourceItems: ReadonlyArray<DocumentTextItem>,
   label?: string,
+  certainty?: ExtractedValue<string>['certainty'],
 ): ExtractedValue<string> {
   const boxes = sourceItems.flatMap((item) =>
     item.boundingBox ? [item.boundingBox] : [],
@@ -210,7 +211,7 @@ function candidate(
   })
   return {
     value,
-    certainty: label ? 'high' : 'medium',
+    certainty: certainty ?? (label ? 'high' : 'medium'),
     page,
     sourceText,
     sourceItemIds: sourceItems.map((item) => item.id),
@@ -229,26 +230,114 @@ function unique(candidates: Array<ExtractedValue<string>>) {
   return [...found.values()]
 }
 
+const termsValue =
+  /\b(?:net(?:to)?|tage[n]?|days?|sofort|immediately|vorkasse|advance|receipt|skonto|discount|zahlbar|payable|fällig|due|überweisung|bank\s*transfer)\b/i
+const competingLabel =
+  /\b(?:rechnungsdatum|invoice\s*date|lieferdatum|leistungsdatum|due\s*date|fälligkeitsdatum|rechnungsnummer|invoice\s*(?:no|number)|kundennummer|customer\s*(?:no|number)|iban|gesamtbetrag|grand\s*total)\b/i
+
+function termDistance(label: DocumentTextItem, value: DocumentTextItem) {
+  const a = label.boundingBox
+  const b = value.boundingBox
+  if (!a || !b || label.id === value.id) return undefined
+  const vertical = Math.abs(a.y + a.height / 2 - b.y - b.height / 2)
+  const tolerance = Math.max(4, Math.min(a.height, b.height) * 0.6)
+  const gap = Math.max(0, b.x - (a.x + a.width))
+  if (vertical <= tolerance && b.x >= a.x && gap <= 90)
+    return vertical * 2 + gap
+  const below = a.y - (b.y + b.height)
+  const overlap = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)
+  if (
+    b.y < a.y &&
+    below >= -tolerance &&
+    below <= 24 &&
+    (overlap > 0 || Math.abs(a.x - b.x) <= 12)
+  )
+    return 40 + Math.max(0, below) * 2 + Math.abs(a.x - b.x)
+  return undefined
+}
+
 function labelledTerms(pages: ReadonlyArray<DocumentPage>) {
   return pages.flatMap((page) =>
-    page.textItems.flatMap((item, index) => {
+    page.textItems.flatMap((item) => {
       if (!labelPattern.test(item.text)) return []
       const inlineValue = item.text
         .replace(labelPattern, '')
         .replace(/^[\s:#.-]+/, '')
         .trim()
-      const next = page.textItems[index + 1]
-      const value = inlineValue || next?.text.trim()
-      if (!value) return []
-      return [
+      if (inlineValue)
+        return [
+          candidate(inlineValue, page.number, item.text, [item], item.text),
+        ]
+      const ranked = page.textItems
+        .flatMap((value) => {
+          if (
+            !termsValue.test(value.text) ||
+            labelPattern.test(value.text) ||
+            competingLabel.test(value.text)
+          )
+            return []
+          const score = termDistance(item, value)
+          if (score === undefined) return []
+          const other = Math.min(
+            ...page.textItems.flatMap((label) => {
+              if (
+                label.id === item.id ||
+                !(
+                  labelPattern.test(label.text) ||
+                  competingLabel.test(label.text)
+                )
+              )
+                return []
+              const distance = termDistance(label, value)
+              return distance === undefined ? [] : [distance]
+            }),
+          )
+          return other < score
+            ? []
+            : [{ value, score, tiedLabel: other === score }]
+        })
+        .sort(
+          (a, b) =>
+            a.score - b.score ||
+            (b.value.boundingBox?.y ?? 0) - (a.value.boundingBox?.y ?? 0) ||
+            (a.value.boundingBox?.x ?? 0) - (b.value.boundingBox?.x ?? 0) ||
+            a.value.id.localeCompare(b.value.id),
+        )
+      const first = ranked[0]
+      if (!first) {
+        if (item.boundingBox) return []
+        return page.textItems
+          .filter(
+            (value) =>
+              !value.boundingBox &&
+              value.id !== item.id &&
+              termsValue.test(value.text) &&
+              !labelPattern.test(value.text) &&
+              !competingLabel.test(value.text),
+          )
+          .sort((a, b) => a.id.localeCompare(b.id))
+          .map((value) =>
+            candidate(
+              value.text.trim(),
+              page.number,
+              `${item.text} ${value.text}`,
+              [item, value],
+              item.text,
+              'low',
+            ),
+          )
+      }
+      const tied = ranked.filter((entry) => entry.score === first.score)
+      return tied.map(({ value, tiedLabel }) =>
         candidate(
-          value,
+          value.text.trim(),
           page.number,
-          [item.text, ...(inlineValue || !next ? [] : [next.text])].join(' '),
-          inlineValue || !next ? [item] : [item, next],
+          `${item.text} ${value.text}`,
+          [item, value],
           item.text,
+          tied.length > 1 || tiedLabel ? 'low' : 'high',
         ),
-      ]
+      )
     }),
   )
 }

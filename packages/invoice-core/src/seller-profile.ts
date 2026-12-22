@@ -20,6 +20,7 @@ const sellerKeys = [
   'vatId',
 ] as const
 type SellerKey = (typeof sellerKeys)[number]
+const profileKeys = [...sellerKeys, 'iban', 'bic'] as const
 
 function sellerField(draft: InvoiceDraft, key: SellerKey): DraftField<string> {
   return draft.seller[key] ?? { status: 'missing' }
@@ -93,18 +94,36 @@ export function profileSellerReleaseIsCurrent(draft: InvoiceDraft): boolean {
 }
 
 export function profileAccountReleaseIsCurrent(draft: InvoiceDraft): boolean {
-  return draft.profileAccountRelease?.binding === manualBinding(draft)
+  return (
+    !profileBicMismatch(draft) &&
+    draft.profileAccountRelease?.binding === manualBinding(draft)
+  )
 }
 
 export function profileAssociationIsCurrent(draft: InvoiceDraft): boolean {
   return Boolean(
     draft.profileAssociation &&
+    !profileBicMismatch(draft) &&
     draft.profileAssociation.binding === binding(draft),
   )
 }
 
 function missing(field: DraftField<string>): boolean {
-  return field.status === 'missing' && field.value === undefined
+  return (
+    field.status === 'missing' &&
+    field.value === undefined &&
+    !field.source &&
+    field.extractedValue === undefined &&
+    field.originalExtractedValue === undefined &&
+    !field.extractionMethod &&
+    !field.originalExtractionMethod &&
+    !field.confidence &&
+    !field.alternatives?.length &&
+    !field.pdfEvidence &&
+    !field.competingEvidence &&
+    !field.competingEvidenceHistory?.length &&
+    !field.latestEvidenceMissing
+  )
 }
 
 function suggested(value: string): DraftField<string> {
@@ -118,9 +137,106 @@ function suggested(value: string): DraftField<string> {
 
 function stripSuggestion(field: DraftField<string>): DraftField<string> {
   return field.status === 'profile-suggested' &&
-    field.origin === 'settings-profile'
+    field.origin === 'settings-profile' &&
+    !field.source &&
+    field.extractedValue === undefined &&
+    field.originalExtractedValue === undefined &&
+    !field.extractionMethod &&
+    !field.originalExtractionMethod &&
+    !field.confidence &&
+    !field.alternatives?.length &&
+    !field.pdfEvidence &&
+    !field.competingEvidence &&
+    !field.competingEvidenceHistory?.length &&
+    !field.latestEvidenceMissing
     ? { status: 'missing' }
     : field
+}
+
+function normalizedAccount(value: string | undefined): string | undefined {
+  return value?.replace(/\s/g, '').toUpperCase()
+}
+
+function profileBicMismatch(draft: InvoiceDraft): boolean {
+  const bic = draft.payment.bic
+  return Boolean(
+    bic?.origin === 'settings-profile' &&
+    bic.value &&
+    (bic.profileValue === undefined ||
+      normalizedAccount(bic.value) === normalizedAccount(bic.profileValue)) &&
+    bic.profileAccountIban &&
+    normalizedAccount(draft.payment.iban.value) !==
+      normalizedAccount(bic.profileAccountIban),
+  )
+}
+
+/** Suggestions are not an identity decision. Bind them only while all known
+ * values agree with the profile and no newer evidence remains unresolved. */
+function compatibleWithProfile(
+  draft: InvoiceDraft,
+  profile: SellerProfile,
+): boolean {
+  if (profileBicMismatch(draft)) return false
+  if (
+    relevantFields(draft).some(
+      (field) => field.competingEvidence || field.latestEvidenceMissing,
+    )
+  )
+    return false
+  for (const key of [...sellerKeys, 'iban', 'bic'] as const) {
+    const field =
+      key === 'iban' || key === 'bic'
+        ? draft.payment[key]
+        : sellerField(draft, key)
+    if (!field?.value?.trim()) continue
+    const actual =
+      key === 'iban' || key === 'bic'
+        ? normalizedAccount(field.value)
+        : field.value.trim()
+    const expected =
+      key === 'iban' || key === 'bic'
+        ? normalizedAccount(profile[key])
+        : profile[key]?.trim()
+    if (
+      (expected && actual !== expected) ||
+      (field.origin === 'settings-profile' && actual !== expected)
+    )
+      return false
+  }
+  const bic = draft.payment.bic
+  return !(
+    bic?.origin === 'settings-profile' &&
+    bic.value &&
+    bic.profileAccountIban &&
+    normalizedAccount(draft.payment.iban.value) !==
+      normalizedAccount(bic.profileAccountIban) &&
+    normalizedAccount(draft.payment.iban.value) !==
+      normalizedAccount(bic.profileAccountReleaseIban)
+  )
+}
+
+/** Without a configured value there is nothing to compare a changed field to.
+ * Keep the old binding stale instead of automatically approving a new seller
+ * or account just because the profile lacks that particular attribute. */
+function unknownProfileEvidenceChanged(
+  draft: InvoiceDraft,
+  profile: SellerProfile,
+): boolean {
+  if (!draft.profileAssociation) return false
+  let previous: unknown
+  let current: unknown
+  try {
+    previous = JSON.parse(draft.profileAssociation.binding)
+    current = JSON.parse(binding(draft))
+  } catch {
+    return true
+  }
+  if (!Array.isArray(previous) || !Array.isArray(current)) return true
+  return profileKeys.some(
+    (key, index) =>
+      !profile[key]?.trim() &&
+      JSON.stringify(previous[index]) !== JSON.stringify(current[index]),
+  )
 }
 
 function putSellerSuggestions(
@@ -140,11 +256,12 @@ function putAccountSuggestions(
 ): void {
   const bic = draft.payment.bic ?? { status: 'missing' }
   const matchingProfileBic =
-    bic.origin === 'settings-profile' &&
-    !bic.profileAccountReleased &&
+    Boolean(profile.bic) &&
     !bic.competingEvidence &&
-    bic.value === profile.bic &&
-    bic.profileAccountIban === profile.iban
+    normalizedAccount(bic.value) === normalizedAccount(profile.bic) &&
+    (bic.origin !== 'settings-profile' ||
+      normalizedAccount(bic.profileAccountIban) ===
+        normalizedAccount(profile.iban))
   if (
     profile.iban &&
     missing(draft.payment.iban) &&
@@ -158,11 +275,12 @@ function putAccountSuggestions(
     profile.bic &&
     profile.iban &&
     missing(bic) &&
-    draft.payment.iban.value?.replace(/\s/g, '').toUpperCase() === profile.iban
+    normalizedAccount(draft.payment.iban.value) ===
+      normalizedAccount(profile.iban)
   ) {
     draft.payment.bic = {
       ...suggested(profile.bic),
-      profileAccountIban: profile.iban,
+      profileAccountIban: profile.iban.replace(/\s/g, '').toUpperCase(),
     }
   }
 }
@@ -177,9 +295,6 @@ export function applySellerProfile(
     delete draft.profileSellerRelease
   if (draft.profileAccountRelease?.profileRevision !== revision(profile))
     delete draft.profileAccountRelease
-  const wasCurrent =
-    profileAssociationIsCurrent(input) &&
-    input.profileAssociation?.profileRevision === revision(profile)
   for (const key of sellerKeys)
     draft.seller[key] = stripSuggestion(sellerField(draft, key))
   draft.payment.iban = stripSuggestion(draft.payment.iban)
@@ -188,39 +303,22 @@ export function applySellerProfile(
   )
   const hasSellerProfile = sellerKeys.some((key) => Boolean(profile[key]))
   const hasAccountProfile = Boolean(profile.iban)
-  const emptySeller = sellerKeys.every((key) =>
-    missing(sellerField(draft, key)),
-  )
-  const emptyAccount = missing(draft.payment.iban) && missing(draft.payment.bic)
-  const sameProfileSeller =
-    input.profileSuggestionRevision === revision(profile) &&
-    sellerKeys.every((key) => {
-      const field = sellerField(draft, key)
-      return (
-        missing(field) ||
-        (field.origin === 'settings-profile' &&
-          !field.profileSellerReleased &&
-          field.status === 'user-confirmed' &&
-          field.value === profile[key] &&
-          !field.pdfEvidence &&
-          !field.competingEvidence &&
-          !field.source)
-      )
-    })
-  if (hasSellerProfile && (wasCurrent || emptySeller || sameProfileSeller)) {
+  if (hasSellerProfile) {
     putSellerSuggestions(draft, profile)
     draft.profileSuggestionRevision = revision(profile)
   } else delete draft.profileSuggestionRevision
+  if (hasAccountProfile) putAccountSuggestions(draft, profile)
   if (
     (hasSellerProfile || hasAccountProfile) &&
-    (wasCurrent || (emptySeller && emptyAccount))
+    compatibleWithProfile(draft, profile) &&
+    !unknownProfileEvidenceChanged(draft, profile)
   ) {
-    putAccountSuggestions(draft, profile)
     draft.profileAssociation = {
       profileRevision: revision(profile),
       binding: binding(draft),
     }
-  } else {
+  } else if (profileAssociationIsCurrent(draft)) {
+    // A profile revision can invalidate an otherwise unchanged binding.
     delete draft.profileAssociation
   }
   if (!profileSellerReleaseIsCurrent(draft)) delete draft.profileSellerRelease
@@ -233,6 +331,7 @@ export function canAffirmSellerProfile(
   draft: InvoiceDraft,
   profile: SellerProfile,
 ): boolean {
+  if (!compatibleWithProfile(draft, profile)) return false
   if (
     !sellerKeys.some((key) => Boolean(profile[key])) &&
     !(
@@ -308,6 +407,7 @@ export function releaseProfileAccount(
   input: InvoiceDraft,
   profile: SellerProfile,
 ): InvoiceDraft {
+  if (profileBicMismatch(input)) return input
   const draft = structuredClone(input)
   for (const key of ['iban', 'bic'] as const) {
     const field = draft.payment[key]

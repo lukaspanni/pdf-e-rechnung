@@ -218,7 +218,11 @@ describe('address occurrences', () => {
     expect(discovered.unassigned).toHaveLength(2)
     const result = await runInvoiceExtraction(samePage)
     expect(result.draft.seller.name.status).toBe('missing')
-    expect(result.draft.buyer.name.status).toBe('missing')
+    expect(result.draft.buyer.name).toMatchObject({
+      value: 'Example GmbH',
+      status: 'uncertain',
+      confidence: 'low',
+    })
     const differentPages: DocumentModel = {
       pages: [
         { number: 1, textItems: block('one', 100, 500) },
@@ -232,11 +236,21 @@ describe('address occurrences', () => {
       item('heading1', 'Buyer', 100, 514),
       ...block('one', 100, 500),
       item('heading2', 'Buyer', 300, 514),
-      ...block('two', 300, 500),
+      ...block('two', 300, 500, 'Other AG', '90210 Beverly Hills'),
     ])
     const explicit = await runInvoiceExtraction(explicitSameRole)
     expect(explicit.candidates.buyerBlocks).toHaveLength(2)
-    expect(explicit.draft.buyer.name.status).toBe('missing')
+    expect(explicit.draft.buyer.name).toMatchObject({
+      value: 'Example GmbH',
+      status: 'uncertain',
+      confidence: 'low',
+      alternatives: [
+        {
+          value: 'Other AG',
+          source: { sourceItemIds: ['two-name', 'two-street', 'two-city'] },
+        },
+      ],
+    })
     const conflicting: DocumentModel = {
       pages: [
         {
@@ -279,8 +293,16 @@ describe('address occurrences', () => {
       extractAddressBlocks(createExtractionContext(multiple)).unassigned,
     ).toHaveLength(3)
     const multiResult = await runInvoiceExtraction(multiple)
-    expect(multiResult.draft.seller.name.status).toBe('missing')
-    expect(multiResult.draft.buyer.name.status).toBe('missing')
+    expect(multiResult.draft.seller.name).toMatchObject({
+      value: 'Example GmbH',
+      status: 'uncertain',
+      confidence: 'low',
+    })
+    expect(multiResult.draft.buyer.name).toMatchObject({
+      value: 'Other AG',
+      status: 'uncertain',
+      confidence: 'low',
+    })
   })
 
   it('uses explicit country evidence only and preserves reviewer decisions', async () => {
@@ -360,7 +382,7 @@ describe('address occurrences', () => {
     },
   )
 
-  it('does not assign identical unlabelled addresses by position when only country evidence differs', async () => {
+  it('keeps identical unlabelled addresses unassigned while offering an uncertain buyer prefill', async () => {
     const input = document([
       ...block('one', 100, 500),
       item('country', 'Germany', 100, 458),
@@ -370,7 +392,11 @@ describe('address occurrences', () => {
     expect(discovered.unassigned).toHaveLength(2)
     const result = await runInvoiceExtraction(input)
     expect(result.draft.seller.name.status).toBe('missing')
-    expect(result.draft.buyer.name.status).toBe('missing')
+    expect(result.draft.buyer.name).toMatchObject({
+      value: 'Example GmbH',
+      status: 'uncertain',
+      confidence: 'low',
+    })
   })
 
   it('does not arbitrarily attach an unlabelled occurrence to conflicting explicit roles', () => {

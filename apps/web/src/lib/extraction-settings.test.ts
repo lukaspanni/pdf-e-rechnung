@@ -98,6 +98,56 @@ describe('extraction settings', () => {
     })
   })
 
+  it('round trips optional line defaults and reads legacy v2 without them', () => {
+    const storage = storageStub('{"invoiceNumberPatterns":["legacy"]}')
+    expect(loadExtractionSettings(storage).lineDefaults).toBeUndefined()
+    storage.setItem(
+      'pdf-e-rechnung.settings.v2',
+      JSON.stringify({
+        version: 2,
+        invoiceNumberPatterns: ['v2'],
+        sellerProfile: {},
+      }),
+    )
+    expect(loadExtractionSettings(storage).lineDefaults).toBeUndefined()
+    const settings = {
+      invoiceNumberPatterns: ['v2'],
+      lineDefaults: { unitCode: null, vatRateBasisPoints: 700 },
+    }
+    expect(saveExtractionSettings(settings, storage)).toBeNull()
+    expect(loadExtractionSettings(storage)).toEqual({
+      ...settings,
+      sellerProfile: {},
+    })
+  })
+
+  it.each([
+    { unitCode: 'toolong', vatRateBasisPoints: 1900 },
+    { unitCode: 'C62', vatRateBasisPoints: -1 },
+    { unitCode: 'C62', vatRateBasisPoints: 10100 },
+    { unitCode: 'C62', vatRateBasisPoints: 19.5 },
+    { unitCode: null },
+    { unitCode: null, vatRateBasisPoints: null, future: true },
+  ])(
+    'does not overwrite invalid or unknown line default storage',
+    (lineDefaults) => {
+      const storage = storageStub()
+      const saved = JSON.stringify({
+        version: 2,
+        invoiceNumberPatterns: [],
+        lineDefaults,
+      })
+      storage.setItem('pdf-e-rechnung.settings.v2', saved)
+      expect(loadExtractionSettingsState(storage).problem).toMatch(
+        /nicht überschrieben/,
+      )
+      expect(
+        saveExtractionSettings({ invoiceNumberPatterns: [] }, storage),
+      ).toMatch(/nicht überschrieben/)
+      expect(storage.getItem('pdf-e-rechnung.settings.v2')).toBe(saved)
+    },
+  )
+
   it.each([
     '{',
     '{"version":3,"invoiceNumberPatterns":[]}',

@@ -62,7 +62,10 @@ describe('optional export fields', () => {
     draft.dueDate = { status: 'missing' }
     draft.payment.terms = { value: 'Sofort fällig', status: 'user-confirmed' }
     const invoice = verifyInvoiceDraft(draft)
-    expect(invoice.payment).toEqual({ iban: mockInvoice.payment.iban, terms: 'Sofort fällig' })
+    expect(invoice.payment).toEqual({
+      iban: mockInvoice.payment.iban,
+      terms: 'Sofort fällig',
+    })
   })
 
   it.each(['extracted', 'uncertain', 'missing'] as const)(
@@ -163,9 +166,11 @@ describe('optional export fields', () => {
     proposed = releaseProfileSeller(proposed, profile)
     expect(() => verifyInvoiceDraft(proposed)).toThrow(/BIC und IBAN/)
     proposed = releaseProfileAccount(proposed, profile)
-    expect(verifyInvoiceDraft(proposed).payment.bic).toBe(
-      mockInvoice.payment.bic,
-    )
+    expect(() => verifyInvoiceDraft(proposed)).toThrow(/BIC und IBAN/)
+    proposed.payment.bic = editDraftField(proposed.payment.bic!, 'ABCDEFGH')
+    proposed = releaseProfileSeller(proposed, profile)
+    proposed = releaseProfileAccount(proposed, profile)
+    expect(verifyInvoiceDraft(proposed).payment.bic).toBe('ABCDEFGH')
     proposed.payment.iban = editDraftField(
       proposed.payment.iban,
       'DE99123456789012345678',

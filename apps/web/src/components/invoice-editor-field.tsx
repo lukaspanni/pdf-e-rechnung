@@ -177,6 +177,23 @@ export function Field({
           <span className="flex min-w-0 items-center gap-1">
             {statusIcon}
             {field.status === 'missing' && <span>Nicht erkannt</span>}
+            {field.origin === 'settings-default' && (
+              <span>
+                {field.status !== 'profile-suggested' &&
+                  'Ursprünglicher Vorschlag: '}
+                {path === 'issueDate'
+                  ? field.status === 'profile-suggested'
+                    ? 'Lokales Datum bei Erkennung'
+                    : 'lokales Datum'
+                  : 'Standardwert aus Einstellungen'}
+                {' – nicht aus PDF'}
+                {field.status === 'profile-suggested'
+                  ? ' – prüfen'
+                  : field.status === 'user-edited'
+                    ? ' – bearbeitet'
+                    : ' – bestätigt'}
+              </span>
+            )}
             {field.origin === 'settings-profile' && (
               <span>
                 {field.status === 'profile-suggested'

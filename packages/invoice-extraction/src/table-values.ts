@@ -41,7 +41,7 @@ export function quantityValue(value: string): number | null {
 }
 
 export function taxBasisPoints(value: string): number | undefined {
-  const match = value.match(/(\d{1,2}(?:[.,]\d+)?)\s*%/)
+  const match = value.trim().match(/^(\d{1,3}(?:[.,]\d{1,2})?)\s*%?$/)
   if (!match?.[1]) return undefined
   const rate = Number(match[1].replace(',', '.'))
   return Number.isFinite(rate) && rate >= 0 && rate <= 100

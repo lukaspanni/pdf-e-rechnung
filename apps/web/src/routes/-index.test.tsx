@@ -291,7 +291,11 @@ describe('Home', () => {
       JSON.stringify({
         version: 2,
         invoiceNumberPatterns: [],
-        sellerProfile: { name: 'Fiktiv GmbH', iban: 'DE89370400440532013000' },
+        sellerProfile: {
+          name: 'Fiktiv GmbH',
+          iban: 'DE89370400440532013000',
+          bic: 'COBADEFFXXX',
+        },
       }),
     )
     const actual = await vi.importActual<typeof InvoiceExtraction>(
@@ -320,6 +324,7 @@ describe('Home', () => {
     await screen.findByDisplayValue('Fiktiv GmbH')
     await user.click(container.querySelector('#invoice-seller-name-confirm')!)
     await user.click(container.querySelector('#invoice-payment-iban-confirm')!)
+    await user.click(container.querySelector('#invoice-payment-bic-confirm')!)
     await user.click(
       screen.getByRole('button', { name: 'Erkennung erneut ausführen' }),
     )
@@ -327,28 +332,155 @@ describe('Home', () => {
       await screen.findByText(/Neue PDF-Angabe: DE00123456789012345678/),
     ).toBeInTheDocument()
     expect(screen.getByLabelText('IBAN')).toHaveValue('DE89370400440532013000')
+    expect(screen.getByLabelText('BIC')).toHaveValue('COBADEFFXXX')
     expect(
       screen.getByRole('button', { name: 'ZUGFeRD herunterladen' }),
     ).toBeDisabled()
     expect(
-      screen.getByRole('button', {
+      screen.queryByRole('button', {
         name: 'Diesen Rechnungssteller dem Profil zuordnen',
       }),
-    ).toBeDisabled()
+    ).not.toBeInTheDocument()
     await user.click(
       screen.getByRole('button', {
         name: 'Aktuellen Wert trotz PDF bestätigen',
       }),
     )
     expect(screen.queryByText(/Neue PDF-Angabe:/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText('IBAN')).toHaveValue('DE89370400440532013000')
+    expect(screen.getByLabelText('BIC')).toHaveValue('COBADEFFXXX')
     expect(
-      screen.getByRole('button', {
-        name: 'Diesen Rechnungssteller dem Profil zuordnen',
+      screen.queryByRole('button', {
+        name: 'Kontodaten als zusammengehörig manuell bestätigen',
       }),
-    ).toBeEnabled()
+    ).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('IBAN'), {
+      target: { value: 'DE00123456789012345678' },
+    })
+    expect(screen.getByLabelText('BIC')).toHaveValue('COBADEFFXXX')
+    expect(
+      screen.getByText(
+        /Die BIC aus den Einstellungen gehört zu einer anderen IBAN/,
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /Die BIC aus den Einstellungen gehört nicht zur aktuellen IBAN/,
+      ),
+    ).toHaveTextContent('BIC ändern oder entfernen')
+    expect(
+      screen.queryByRole('button', {
+        name: 'Kontodaten als zusammengehörig manuell bestätigen',
+      }),
+    ).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('BIC'), {
+      target: { value: 'ABCDEFGH' },
+    })
+    expect(screen.getByLabelText('IBAN')).toHaveValue('DE00123456789012345678')
+    expect(screen.getByLabelText('BIC')).toHaveValue('ABCDEFGH')
+    expect(
+      screen.queryByText(
+        /Die BIC aus den Einstellungen gehört zu einer anderen IBAN/,
+      ),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(
+        /Die BIC aus den Einstellungen gehört nicht zur aktuellen IBAN/,
+      ),
+    ).not.toBeInTheDocument()
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Kontodaten als zusammengehörig manuell bestätigen',
+      }),
+    )
+    expect(
+      screen.queryByRole('button', {
+        name: 'Kontodaten als zusammengehörig manuell bestätigen',
+      }),
+    ).not.toBeInTheDocument()
+    expect(screen.getByLabelText('IBAN')).toHaveValue('DE00123456789012345678')
+    expect(screen.getByLabelText('BIC')).toHaveValue('ABCDEFGH')
   })
 
-  it('only enables generation after profile review and disables it again when the association becomes stale', async () => {
+  it('keeps conflicting PDF account details while suggesting missing seller fields', async () => {
+    const user = userEvent.setup()
+    localStorage.setItem(
+      'pdf-e-rechnung.settings.v2',
+      JSON.stringify({
+        version: 2,
+        invoiceNumberPatterns: [],
+        sellerProfile: {
+          name: 'Fiktiv GmbH',
+          street: 'Musterweg 1',
+          iban: 'DE89370400440532013000',
+          bic: 'COBADEFFXXX',
+        },
+      }),
+    )
+    const actual = await vi.importActual<typeof InvoiceExtraction>(
+      '@app/invoice-extraction',
+    )
+    const result = await actual.runInvoiceExtraction({ pages: [] })
+    const draft = createInvoiceDraft()
+    draft.seller.name = { value: 'Fiktiv GmbH', status: 'extracted' }
+    draft.payment.iban = {
+      value: 'DE00123456789012345678',
+      status: 'extracted',
+      source: {
+        page: 1,
+        sourceText: 'Synthetic IBAN',
+        sourceItemIds: ['iban'],
+      },
+    }
+    draft.payment.bic = {
+      value: 'ABCDEFGH',
+      status: 'uncertain',
+      source: { page: 1, sourceText: 'Synthetic BIC', sourceItemIds: ['bic'] },
+    }
+    vi.mocked(runInvoiceExtraction).mockResolvedValueOnce({ ...result, draft })
+    const { container } = render(<Home />)
+    await user.upload(
+      screen.getByLabelText('PDF-Datei'),
+      new File(['pdf'], 'synthetic.pdf', { type: 'application/pdf' }),
+    )
+    await screen.findByDisplayValue('Fiktiv GmbH')
+    expect(container.querySelector('#invoice-seller-street')).toHaveValue(
+      'Musterweg 1',
+    )
+    expect(screen.getByLabelText('IBAN')).toHaveValue('DE00123456789012345678')
+    expect(screen.getByLabelText('BIC')).toHaveValue('ABCDEFGH')
+    expect(
+      screen.getByText(
+        'IBAN: DE00123456789012345678 (Einstellungen: DE89370400440532013000)',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('BIC: ABCDEFGH (Einstellungen: COBADEFFXXX)'),
+    ).toBeInTheDocument()
+    for (const path of [
+      'seller-name',
+      'seller-street',
+      'payment-iban',
+      'payment-bic',
+    ]) {
+      await user.click(container.querySelector(`#invoice-${path}-confirm`)!)
+    }
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Rechnungssteller manuell übernehmen',
+      }),
+    )
+    expect(screen.getByLabelText('IBAN')).toHaveValue('DE00123456789012345678')
+    expect(screen.getByLabelText('BIC')).toHaveValue('ABCDEFGH')
+    expect(
+      screen.queryByRole('button', {
+        name: 'Rechnungssteller manuell übernehmen',
+      }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('reviews a partial PDF match and profile suggestions individually before generation', async () => {
     const user = userEvent.setup()
     localStorage.setItem(
       'pdf-e-rechnung.settings.v2',
@@ -370,6 +502,15 @@ describe('Home', () => {
     const blank = createInvoiceDraft()
     draft.seller = blank.seller
     draft.payment = blank.payment
+    draft.seller.name = {
+      value: mockInvoice.seller.name,
+      status: 'extracted',
+      source: {
+        page: 1,
+        sourceText: mockInvoice.seller.name,
+        sourceItemIds: ['seller-name'],
+      },
+    }
     delete draft.profileAssociation
     delete draft.profileSuggestionRevision
     vi.mocked(runInvoiceExtraction).mockResolvedValueOnce({ ...result, draft })
@@ -380,6 +521,18 @@ describe('Home', () => {
       new File(['pdf'], 'synthetic.pdf', { type: 'application/pdf' }),
     )
     await screen.findByDisplayValue(mockInvoice.seller.name)
+    expect(container.querySelector('#invoice-seller-street')).toHaveValue(
+      mockInvoice.seller.street,
+    )
+    expect(screen.getByLabelText('IBAN')).toHaveValue(mockInvoice.payment.iban)
+    expect(
+      screen.getByRole('button', { name: /Details zu Name:.*Seite 1/ }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', {
+        name: 'Diesen Rechnungssteller dem Profil zuordnen',
+      }),
+    ).not.toBeInTheDocument()
     const download = screen.getByRole('button', {
       name: 'ZUGFeRD herunterladen',
     })

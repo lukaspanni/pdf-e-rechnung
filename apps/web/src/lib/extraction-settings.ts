@@ -3,6 +3,17 @@ import type { SellerProfile } from '@app/invoice-core'
 export type ExtractionSettings = {
   invoiceNumberPatterns: Array<string>
   sellerProfile?: SellerProfile
+  lineDefaults?: LineDefaults
+}
+
+export type LineDefaults = {
+  unitCode: string | null
+  vatRateBasisPoints: number | null
+}
+
+export const defaultLineDefaults: LineDefaults = {
+  unitCode: 'C62',
+  vatRateBasisPoints: 1900,
 }
 
 export const defaultExtractionSettings: ExtractionSettings = {
@@ -60,7 +71,12 @@ function parseV2(text: string): ExtractionSettings | undefined {
       value['version'] !== 2 ||
       Object.keys(value).some(
         (key) =>
-          !['version', 'invoiceNumberPatterns', 'sellerProfile'].includes(key),
+          ![
+            'version',
+            'invoiceNumberPatterns',
+            'sellerProfile',
+            'lineDefaults',
+          ].includes(key),
       )
     )
       return undefined
@@ -88,9 +104,37 @@ function parseV2(text: string): ExtractionSettings | undefined {
     }
     const normalized = normalizeSellerProfile(parsed)
     if (Object.keys(validateSellerProfile(normalized)).length) return undefined
+    const defaults = value['lineDefaults']
+    let lineDefaults: LineDefaults | undefined
+    if (defaults !== undefined) {
+      if (
+        !isRecord(defaults) ||
+        Object.keys(defaults).some(
+          (key) => !['unitCode', 'vatRateBasisPoints'].includes(key),
+        ) ||
+        !(
+          defaults['unitCode'] === null ||
+          (typeof defaults['unitCode'] === 'string' &&
+            /^[A-Z0-9]{1,3}$/.test(defaults['unitCode']))
+        ) ||
+        !(
+          defaults['vatRateBasisPoints'] === null ||
+          (typeof defaults['vatRateBasisPoints'] === 'number' &&
+            Number.isInteger(defaults['vatRateBasisPoints']) &&
+            defaults['vatRateBasisPoints'] >= 0 &&
+            defaults['vatRateBasisPoints'] <= 10000)
+        )
+      )
+        return undefined
+      lineDefaults = {
+        unitCode: defaults['unitCode'],
+        vatRateBasisPoints: defaults['vatRateBasisPoints'],
+      }
+    }
     return {
       invoiceNumberPatterns: value['invoiceNumberPatterns'],
       sellerProfile: normalized,
+      ...(lineDefaults ? { lineDefaults } : {}),
     }
   } catch {
     return undefined
@@ -181,6 +225,7 @@ export function saveExtractionSettings(
       version: 2,
       invoiceNumberPatterns: settings.invoiceNumberPatterns,
       sellerProfile: normalizeSellerProfile(settings.sellerProfile ?? {}),
+      ...(settings.lineDefaults ? { lineDefaults: settings.lineDefaults } : {}),
     })
     if (!parseV2(payload))
       return 'Einstellungen sind ungültig und wurden nicht gespeichert.'

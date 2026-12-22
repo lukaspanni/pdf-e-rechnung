@@ -1,10 +1,82 @@
 import { useState } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { createInvoiceDraft, refreshPaymentConditions } from '@app/invoice-core'
+import {
+  applySellerProfile,
+  confirmDraftField,
+  createInvoiceDraft,
+  editDraftField,
+  refreshPaymentConditions,
+} from '@app/invoice-core'
 import { InvoiceEditor } from './invoice-editor'
+import type { InvoiceDraft } from '@app/invoice-core'
+
+const profile = {
+  name: 'Fiktiv GmbH',
+  iban: 'DE89370400440532013000',
+  bic: 'COBADEFFXXX',
+}
+
+function ProfileEditor({ initial }: { initial: InvoiceDraft }) {
+  const [draft, setDraft] = useState(initial)
+  return (
+    <InvoiceEditor
+      draft={draft}
+      sellerProfile={profile}
+      onChange={setDraft}
+      onUpdate={(update) =>
+        setDraft((current) => applySellerProfile(update(current), profile))
+      }
+    />
+  )
+}
 
 describe('payment review', () => {
+  it.each(['formatted', 'legacy', 'previously released'] as const)(
+    'blocks manual approval for an unchanged %s profile BIC and a different IBAN',
+    (variant) => {
+      const draft = applySellerProfile(createInvoiceDraft(), profile)
+      draft.payment.bic = confirmDraftField(draft.payment.bic!)
+      draft.payment.bic.value = 'coba deffxxx'
+      draft.payment.iban = editDraftField(
+        draft.payment.iban,
+        'DE00123456789012345678',
+      )
+      if (variant === 'legacy') delete draft.payment.bic.profileValue
+      if (variant === 'previously released') {
+        draft.payment.bic.profileAccountReleased = true
+        draft.payment.bic.profileAccountReleaseIban = 'DE00123456789012345678'
+      }
+      render(<ProfileEditor initial={draft} />)
+      expect(
+        screen.getByText(
+          /Die BIC aus den Einstellungen gehört nicht zur aktuellen IBAN/,
+        ),
+      ).toHaveTextContent('BIC ändern oder entfernen')
+      expect(
+        screen.queryByRole('button', {
+          name: 'Kontodaten als zusammengehörig manuell bestätigen',
+        }),
+      ).not.toBeInTheDocument()
+      expect(screen.getByLabelText('BIC')).toHaveValue('coba deffxxx')
+    },
+  )
+
+  it('does not warn when the current IBAN matches after normalization', () => {
+    const draft = applySellerProfile(createInvoiceDraft(), profile)
+    draft.payment.bic = confirmDraftField(draft.payment.bic!)
+    draft.payment.iban = editDraftField(
+      draft.payment.iban,
+      'de89 3704 0044 0532 0130 00',
+    )
+    render(<ProfileEditor initial={draft} />)
+    expect(
+      screen.queryByText(
+        /Die BIC aus den Einstellungen gehört nicht zur aktuellen IBAN/,
+      ),
+    ).not.toBeInTheDocument()
+  })
+
   it('reviews printed amounts separately and flags disagreement with text', () => {
     const initial = createInvoiceDraft()
     initial.payment.terms = {
@@ -21,7 +93,9 @@ describe('payment review', () => {
     render(<Editor />)
     expect(screen.getByLabelText('Skontobetrag')).toHaveValue('2.38')
     expect(screen.getByLabelText('Zahlbetrag mit Skonto')).toHaveValue('116.62')
-    expect(screen.getByLabelText('Zahlbetrag ohne Skonto')).toHaveValue('119.00')
+    expect(screen.getByLabelText('Zahlbetrag ohne Skonto')).toHaveValue(
+      '119.00',
+    )
     fireEvent.change(screen.getByLabelText('Skontobetrag'), {
       target: { value: '3.00' },
     })

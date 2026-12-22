@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer'
 import {
   AmountType,
+  CodeType,
   CountryIDType,
   CreditorFinancialAccountType,
   CreditorFinancialInstitutionType,
@@ -42,7 +43,7 @@ import {
 import { check, extract, generate, invoiceToXml, xmlToInvoice } from '@stafyniaksacha/facturx'
 import { PDFDocument } from 'pdf-lib'
 import { paymentDeadlineRequired } from '@app/invoice-core'
-import type { VerifiedInvoice } from '@app/invoice-core'
+import type { VatCategory, VerifiedInvoice } from '@app/invoice-core'
 
 const EN16931_GUIDELINE = 'urn:cen.eu:en16931:2017'
 const minorToAmount = (minor: number, currencyID: string) => {
@@ -91,10 +92,11 @@ function toFacturxInvoice(invoice: VerifiedInvoice): CrossIndustryInvoiceType {
       throw new ZugferdRepresentationError('quantity')
   }
   const vat = (
-    category: 'S' | 'Z',
+    category: VatCategory,
     rateBasisPoints: number,
     taxableAmountMinor: number,
     taxAmountMinor?: number,
+    exemptionReason?: string,
   ) =>
     new TradeTaxType({
       ...(taxAmountMinor === undefined
@@ -103,6 +105,10 @@ function toFacturxInvoice(invoice: VerifiedInvoice): CrossIndustryInvoiceType {
       basisAmount: minorToAmount(taxableAmountMinor, currency),
       categoryCode: new TaxCategoryCodeType({ value: category }),
       typeCode: new TaxTypeCodeType({ value: 'VAT' }),
+      ...(exemptionReason ? { exemptionReason: new TextType({ value: exemptionReason }) } : {}),
+      ...(category === 'AE' && taxAmountMinor !== undefined
+        ? { exemptionReasonCode: new CodeType({ value: 'VATEX-EU-AE' }) }
+        : {}),
       rateApplicablePercent: new PercentType({ value: rateBasisPoints / 100 }),
     })
 
@@ -205,6 +211,7 @@ function toFacturxInvoice(invoice: VerifiedInvoice): CrossIndustryInvoiceType {
             entry.rateBasisPoints,
             entry.taxableAmountMinor,
             entry.taxAmountMinor,
+            entry.exemptionReason,
           ),
         ),
         ...(invoice.payment.dueDate || invoice.payment.terms

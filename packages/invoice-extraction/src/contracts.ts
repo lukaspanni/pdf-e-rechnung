@@ -64,6 +64,8 @@ export type ExtractedVatRow =
     }
 export type InvoiceExtractionCandidates = {
   ibans: Array<ExtractedValue<string>>
+  /** Optional for compatibility with existing plugin and candidate producers. */
+  bics?: Array<ExtractedValue<string>>
   vatIds: Array<ExtractedValue<string>>
   dates: Array<ExtractedValue<string>>
   deliveryDates: Array<ExtractedValue<string>>

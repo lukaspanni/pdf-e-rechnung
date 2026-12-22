@@ -1,5 +1,9 @@
 import { mapExtractionResultToDraft } from './draft'
 import {
+  extractPaymentReferences,
+  referencePriority,
+} from './payment-references'
+import {
   extractInlineInvoiceNumber,
   invoiceNumberLabelPattern,
 } from './header-fields'
@@ -205,7 +209,11 @@ export function mergeSemanticResult(
     ),
   )
   for (const item of parsed.fields) {
-    if (item.path === 'payment.terms' && typeof item.value !== 'string') continue
+    if (
+      (item.path === 'payment.terms' || item.path === 'payment.reference') &&
+      typeof item.value !== 'string'
+    )
+      continue
     if (item.sourceBlockIds.some((id) => !blocks.has(id)))
       throw new Error(
         `Semantic result references unknown source block for "${item.path}".`,
@@ -231,7 +239,13 @@ export function mergeSemanticResult(
       current.value !== undefined &&
       current.extractionMethod === 'deterministic' &&
       current.confidence === 'high' &&
-      !['payment.terms', 'netTotalMinor', 'taxTotalMinor', 'grossTotalMinor'].includes(item.path)
+      ![
+        'payment.terms',
+        'payment.reference',
+        'netTotalMinor',
+        'taxTotalMinor',
+        'grossTotalMinor',
+      ].includes(item.path)
     )
       continue
     const sourceBlocks = item.sourceBlockIds
@@ -252,6 +266,75 @@ export function mergeSemanticResult(
       }
     })
     const [first, ...fragments] = sources
+    if (item.path === 'payment.reference') {
+      const printedLabel = sourceBlocks.reduce<SemanticTextBlock | undefined>(
+        (best, block) =>
+          referencePriority(block.text) > referencePriority(best?.text ?? '')
+            ? block
+            : best,
+        undefined,
+      )
+      const source = first
+        ? {
+            ...first,
+            ...(printedLabel ? { label: printedLabel.text } : {}),
+            ...(fragments.length ? { fragments } : {}),
+          }
+        : undefined
+      const priority = referencePriority(printedLabel?.text ?? '')
+      const printedPriority =
+        referencePriority(current.source?.label ?? '') ||
+        referencePriority(current.source?.sourceText ?? '')
+      const existingPriority =
+        printedPriority ||
+        (current.extractionMethod === 'deterministic' &&
+        current.confidence === 'high'
+          ? 2
+          : 0)
+      if (current.value !== undefined && existingPriority >= priority) {
+        if (
+          current.value !== item.value ||
+          JSON.stringify(current.source?.sourceItemIds) !==
+            JSON.stringify(source?.sourceItemIds)
+        )
+          writeField(merged, item.path, {
+            ...current,
+            alternatives: [
+              ...(current.alternatives ?? []),
+              {
+                value: item.value,
+                ...(source ? { source } : {}),
+                label: 'Weitere Referenz',
+              },
+            ],
+          })
+        continue
+      }
+      writeField(merged, item.path, {
+        value: item.value,
+        extractedValue: item.value,
+        originalExtractedValue: item.value,
+        extractionMethod: 'semantic',
+        confidence: priority <= 1 ? 'low' : 'medium',
+        status: 'uncertain',
+        ...(source ? { source } : {}),
+        ...(current.value !== undefined
+          ? {
+              alternatives: [
+                ...(current.alternatives ?? []),
+                {
+                  value: current.value,
+                  ...(current.source ? { source: current.source } : {}),
+                  label: 'Weitere Referenz',
+                },
+              ],
+            }
+          : current.alternatives?.length
+            ? { alternatives: current.alternatives }
+            : {}),
+      })
+      continue
+    }
     if (
       item.path === 'payment.terms' &&
       current.extractionMethod === 'deterministic' &&
@@ -265,7 +348,11 @@ export function mergeSemanticResult(
         status: 'uncertain',
         alternatives: [
           ...(current.alternatives ?? []),
-          { value: item.value, ...(source ? { source } : {}), label: 'Semantischer Vorschlag' },
+          {
+            value: item.value,
+            ...(source ? { source } : {}),
+            label: 'Semantischer Vorschlag',
+          },
         ],
       })
       continue
@@ -330,7 +417,14 @@ export function createMockSemanticPlugin(): ExtractionPlugin {
       const input = context.semantic
       if (!input)
         throw new Error('Semantic plug-in was run without semantic input.')
-      const fields: Array<SemanticFieldValue> = []
+      const fields: Array<SemanticFieldValue> = extractPaymentReferences(
+        input.sourceDocument,
+      ).map((reference) => ({
+        path: 'payment.reference',
+        value: reference.value,
+        confidence: reference.priority <= 1 ? 'low' : 'medium',
+        sourceBlockIds: reference.sourceItemIds,
+      }))
       for (const page of input.document.pages)
         for (const block of page.textBlocks) {
           const number = extractInlineInvoiceNumber(block.text)
@@ -338,16 +432,6 @@ export function createMockSemanticPlugin(): ExtractionPlugin {
             fields.push({
               path: 'number',
               value: number,
-              confidence: 'medium',
-              sourceBlockIds: [block.id],
-            })
-          const reference = block.text.match(
-            /(?:reference|referenz|kunden(?:bestell)?nummer|order\s*(?:no|number))\s*[:#-]?\s*([A-Z0-9][A-Z0-9/_-]{1,})/i,
-          )
-          if (reference?.[1])
-            fields.push({
-              path: 'payment.reference',
-              value: reference[1],
               confidence: 'medium',
               sourceBlockIds: [block.id],
             })

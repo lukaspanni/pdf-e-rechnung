@@ -29,7 +29,9 @@ import type {
 import type { ExtractionContext } from './context'
 import type { DocumentModel } from '@app/pdf-core'
 
-const candidateFields: ReadonlyArray<keyof InvoiceExtractionCandidates> = [
+const candidateFields: ReadonlyArray<
+  Exclude<keyof InvoiceExtractionCandidates, 'bics'>
+> = [
   'ibans',
   'vatIds',
   'dates',
@@ -66,6 +68,13 @@ export async function runInvoiceExtraction(
     fields: Partial<InvoiceExtractionCandidates>,
     pluginId: string,
   ) => {
+    if (fields.bics?.length)
+      (candidates.bics ??= []).push(
+        ...fields.bics.map((item) => ({
+          ...item,
+          provenance: item.provenance ?? { source: 'pdf-text', pluginId },
+        })),
+      )
     for (const field of candidateFields) {
       const values = fields[field] as Array<ExtractedValue<unknown>> | undefined
       if (values?.length)
@@ -87,6 +96,10 @@ export async function runInvoiceExtraction(
     ),
     'document-fields',
   )
+  const bics = mergeEquivalentCandidates('bics', candidates.bics ?? [], '')
+  candidates.bics = rankCandidates(bics, undefined) as NonNullable<
+    InvoiceExtractionCandidates['bics']
+  >
   const { amounts, netTotals, grossTotals, taxRates, taxTotals, vatRows } =
     extractSummaryCandidates(context)
   append({ amounts, netTotals, grossTotals }, 'labelled-totals')
@@ -123,7 +136,11 @@ export async function runInvoiceExtraction(
     if (field === 'paymentTerms')
       ranked.sort((a, b) => {
         if (typeof a.value !== 'string' || typeof b.value !== 'string') return 0
-        if (a.page !== b.page || !a.sourceItemIds.some((id) => b.sourceItemIds.includes(id))) return 0
+        if (
+          a.page !== b.page ||
+          !a.sourceItemIds.some((id) => b.sourceItemIds.includes(id))
+        )
+          return 0
         if (a.value.includes(b.value) && a.value !== b.value) return -1
         if (b.value.includes(a.value) && a.value !== b.value) return 1
         return 0

@@ -44,7 +44,11 @@ function uncertainFields(value: unknown, path = ''): Array<ReviewIssue> {
                 : field.status === 'missing'
                   ? 'Vorgeschlagene Einheit muss geprüft werden'
                   : field.status === 'profile-suggested'
-                    ? 'Wert aus Einstellungen muss geprüft werden'
+                    ? field.origin === 'settings-default'
+                      ? path === 'issueDate'
+                        ? 'Lokales Datum ist ein Vorschlag und muss geprüft werden'
+                        : 'Standardvorschlag aus Einstellungen muss geprüft werden'
+                      : 'Wert aus Einstellungen muss geprüft werden'
                     : field.status === 'extracted'
                       ? 'Erkannter Wert muss bestätigt oder bearbeitet werden'
                       : 'Erkannter Wert muss geprüft werden',

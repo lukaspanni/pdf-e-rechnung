@@ -345,6 +345,10 @@ function extractProfileRows(
     const basisSource = roleSource('priceBasis')
     const priceSource = roleSource('unitPrice')
     const totalSource = roleSource('lineTotal')
+    const taxItems = row.columns.get('vatRate') ?? []
+    const taxBox = taxItems.length
+      ? sourceValue({ description: '' }, page, taxItems).boundingBox
+      : undefined
     const taxSource = roleSource('vatRate')
     extracted.fieldSources = {
       ...(descriptionSource ? { description: descriptionSource } : {}),
@@ -356,7 +360,14 @@ function extractProfileRows(
       ...(basisSource ? { priceBasisQuantity: basisSource } : {}),
       ...(priceSource ? { unitPriceMinor: priceSource } : {}),
       ...(totalSource ? { netAmountMinor: totalSource } : {}),
-      ...(taxSource ? { vatRateBasisPoints: taxSource } : {}),
+      ...(taxSource
+        ? {
+            vatRateBasisPoints: {
+              ...taxSource,
+              ...(taxBox ? { boundingBox: taxBox } : {}),
+            },
+          }
+        : {}),
     }
     return [extracted]
   })
@@ -377,8 +388,12 @@ export function extractTableLines(
         return match ? [{ profile, match }] : []
       })
       .sort((a, b) => b.match.size - a.match.size)[0]
-  const positionTables = extractPositionTables(context, (line) =>
-    Boolean(bestHeader(line)),
+  const positionTables = extractPositionTables(
+    context,
+    (line) => Boolean(bestHeader(line)),
+    (options.headerProfiles ?? []).flatMap(
+      (profile) => profile.headers.vatRate ?? [],
+    ),
   )
   if (positionTables) {
     const pages = context.pages.map((page) => ({

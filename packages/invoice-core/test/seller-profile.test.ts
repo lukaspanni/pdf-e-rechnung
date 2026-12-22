@@ -6,8 +6,13 @@ import {
   confirmDraftField,
   createInvoiceDraft,
   editDraftField,
+  profileAccountReleaseIsCurrent,
   profileAssociationIsCurrent,
+  releaseProfileAccount,
+  verifyInvoiceDraft,
 } from '../src/index'
+import { mockInvoice } from '../src/mock-invoice'
+import { reviewedProfileDraft } from './reviewed-profile-fixture'
 
 const profile = {
   name: 'Fiktiv GmbH',
@@ -43,7 +48,7 @@ describe('seller profile suggestions', () => {
     expect(confirmed).not.toHaveProperty('extractedValue')
   })
 
-  it('can suggest an account-only profile and requires renewed association after a seller is entered', () => {
+  it('keeps an account-only association stale when an unknown seller is entered', () => {
     const accountOnly = { iban: profile.iban, bic: profile.bic }
     const draft = applySellerProfile(createInvoiceDraft(), accountOnly)
     expect(draft.payment.iban.status).toBe('profile-suggested')
@@ -52,7 +57,9 @@ describe('seller profile suggestions', () => {
     draft.seller.name = editDraftField(draft.seller.name, 'Fiktiv GmbH')
     const changed = applySellerProfile(draft, accountOnly)
     expect(profileAssociationIsCurrent(changed)).toBe(false)
-    expect(canAffirmSellerProfile(changed, accountOnly)).toBe(true)
+    expect(
+      profileAssociationIsCurrent(applySellerProfile(changed, accountOnly)),
+    ).toBe(false)
     expect(
       profileAssociationIsCurrent(affirmSellerProfile(changed, accountOnly)),
     ).toBe(true)
@@ -68,28 +75,33 @@ describe('seller profile suggestions', () => {
     expect(profileAssociationIsCurrent(updated)).toBe(true)
   })
 
-  it('keeps a rejected BIC empty while allowing the IBAN after explicit reassociation', () => {
+  it('keeps a rejected BIC empty while allowing the IBAN', () => {
     let draft = applySellerProfile(createInvoiceDraft(), profile)
     draft.payment.bic = editDraftField(draft.payment.bic!, '')
     draft = applySellerProfile(draft, profile)
     expect(draft.payment.bic?.value).toBe('')
-    expect(profileAssociationIsCurrent(draft)).toBe(false)
-    draft = affirmSellerProfile(draft, profile)
+    expect(profileAssociationIsCurrent(draft)).toBe(true)
     expect(draft.payment.iban.value).toBe(profile.iban)
     expect(draft.payment.bic?.value).toBe('')
     expect(draft.payment.bic?.status).toBe('user-edited')
   })
 
   it.each(['extracted', 'uncertain', 'user-edited'] as const)(
-    'does not infer association from %s seller evidence',
+    'prefills reviewable suggestions alongside %s seller evidence',
     (status) => {
       const draft = createInvoiceDraft()
       draft.seller.name = { value: profile.name, status }
       const result = applySellerProfile(draft, profile)
-      expect(result.seller.street.value).toBeUndefined()
-      expect(result.payment.iban.value).toBeUndefined()
-      if (status !== 'user-edited')
-        expect(canAffirmSellerProfile(result, profile)).toBe(false)
+      expect(result.seller.name).toEqual(draft.seller.name)
+      expect(result.seller.street).toMatchObject({
+        value: profile.street,
+        status: 'profile-suggested',
+      })
+      expect(result.payment.iban).toMatchObject({
+        value: profile.iban,
+        status: 'profile-suggested',
+      })
+      expect(profileAssociationIsCurrent(result)).toBe(true)
     },
   )
 
@@ -106,16 +118,16 @@ describe('seller profile suggestions', () => {
     expect(affirmSellerProfile(waiting, profile)).toBe(waiting)
   })
 
-  it('does not infer seller identity from a VAT candidate alone', () => {
+  it('suggests values even with an unreviewed VAT candidate', () => {
     const draft = createInvoiceDraft()
     draft.seller.vatId = { value: profile.vatId, status: 'uncertain' }
     const pending = applySellerProfile(draft, profile)
-    expect(pending.seller.name.value).toBeUndefined()
-    expect(pending.payment.iban.value).toBeUndefined()
+    expect(pending.seller.name.status).toBe('profile-suggested')
+    expect(pending.payment.iban.status).toBe('profile-suggested')
     expect(canAffirmSellerProfile(pending, profile)).toBe(false)
     pending.seller.vatId = confirmDraftField(pending.seller.vatId!)
     expect(canAffirmSellerProfile(pending, profile)).toBe(true)
-    expect(pending.payment.iban.value).toBeUndefined()
+    expect(pending.payment.iban.status).toBe('profile-suggested')
   })
 
   it('does not couple BIC to a different IBAN or insert IBAN alongside an unrelated BIC', () => {
@@ -140,18 +152,34 @@ describe('seller profile suggestions', () => {
     )
   })
 
-  it('offers a missing seller with an existing PDF account, but requires explicit association and account review', () => {
+  it('suggests a missing IBAN alongside a matching PDF BIC, preserving its evidence', () => {
+    const draft = createInvoiceDraft()
+    draft.payment.bic = {
+      value: profile.bic.toLowerCase(),
+      status: 'extracted',
+      source: { page: 1, sourceText: profile.bic, sourceItemIds: ['bic'] },
+    }
+    const result = applySellerProfile(draft, profile)
+    expect(result.payment.bic).toEqual(draft.payment.bic)
+    expect(result.payment.iban).toMatchObject({
+      value: profile.iban,
+      status: 'profile-suggested',
+    })
+    expect(profileAssociationIsCurrent(result)).toBe(true)
+  })
+
+  it('offers a missing seller and BIC alongside a matching unreviewed PDF account', () => {
     const draft = createInvoiceDraft()
     draft.payment.iban = { value: profile.iban, status: 'extracted' }
     const suggested = applySellerProfile(draft, profile)
     expect(suggested.seller.name.status).toBe('profile-suggested')
-    expect(suggested.payment.bic?.value).toBeUndefined()
-    expect(profileAssociationIsCurrent(suggested)).toBe(false)
+    expect(suggested.payment.bic?.status).toBe('profile-suggested')
+    expect(profileAssociationIsCurrent(suggested)).toBe(true)
     expect(canAffirmSellerProfile(suggested, profile)).toBe(false)
     suggested.payment.iban = confirmDraftField(suggested.payment.iban)
-    const affirmed = affirmSellerProfile(suggested, profile)
-    expect(affirmed.payment.bic?.value).toBe(profile.bic)
-    expect(profileAssociationIsCurrent(affirmed)).toBe(true)
+    expect(
+      profileAssociationIsCurrent(applySellerProfile(suggested, profile)),
+    ).toBe(true)
   })
 
   it('preserves explicit clears and invalidates account approval on edits or profile changes', () => {
@@ -161,7 +189,7 @@ describe('seller profile suggestions', () => {
     draft = applySellerProfile(draft, profile)
     expect(draft.seller.name.value).toBe('')
     expect(draft.payment.iban.value).toBe(profile.iban)
-    expect(profileAssociationIsCurrent(draft)).toBe(false)
+    expect(profileAssociationIsCurrent(draft)).toBe(true)
     expect(applySellerProfile(draft, profile).seller.name.value).toBe('')
     const removed = applySellerProfile(draft, {})
     expect(removed.payment.iban.value).toBe(profile.iban)
@@ -179,5 +207,86 @@ describe('seller profile suggestions', () => {
     const removed = applySellerProfile(updated, {})
     expect(removed.seller.name.value).toBeUndefined()
     expect(removed.payment.iban.value).toBeUndefined()
+  })
+
+  it('keeps mismatching PDF evidence, offers missing suggestions and leaves the association unresolved', () => {
+    const draft = createInvoiceDraft()
+    const source = {
+      page: 1,
+      sourceText: 'Other seller',
+      sourceItemIds: ['seller'],
+    }
+    draft.seller.name = {
+      value: 'Andere GmbH',
+      extractedValue: 'Andere GmbH',
+      status: 'uncertain',
+      source,
+    }
+    const result = applySellerProfile(draft, profile)
+    expect(result.seller.name).toEqual(draft.seller.name)
+    expect(result.seller.street.status).toBe('profile-suggested')
+    expect(result.payment.iban.status).toBe('profile-suggested')
+    expect(profileAssociationIsCurrent(result)).toBe(false)
+  })
+
+  it('never pairs a suggested BIC with another IBAN or releases that pair', () => {
+    const draft = applySellerProfile(createInvoiceDraft(), profile)
+    draft.payment.bic = confirmDraftField(draft.payment.bic!)
+    draft.payment.iban = editDraftField(
+      draft.payment.iban,
+      'DE00123456789012345678',
+    )
+    const updated = applySellerProfile(draft, profile)
+    expect(updated.payment.bic?.value).toBe(profile.bic)
+    expect(profileAssociationIsCurrent(updated)).toBe(false)
+    expect(releaseProfileAccount(updated, profile)).toBe(updated)
+    expect(updated.payment.bic?.profileAccountReleaseIban).toBeUndefined()
+    updated.payment.bic = editDraftField(
+      updated.payment.bic!,
+      profile.bic.toLowerCase(),
+    )
+    expect(releaseProfileAccount(updated, profile)).toBe(updated)
+  })
+
+  it('does not trust an older account release for a profile BIC bound to another IBAN', () => {
+    let draft = applySellerProfile(createInvoiceDraft(), profile)
+    draft.payment.bic = confirmDraftField(draft.payment.bic!)
+    draft = releaseProfileAccount(draft, profile)
+    expect(profileAccountReleaseIsCurrent(draft)).toBe(true)
+    draft.payment.bic!.profileAccountIban = 'DE00123456789012345678'
+    expect(profileAccountReleaseIsCurrent(draft)).toBe(false)
+    expect(profileAssociationIsCurrent(draft)).toBe(false)
+  })
+
+  it('preserves evidence on a profile suggestion rather than stripping it on rerun', () => {
+    const draft = applySellerProfile(createInvoiceDraft(), profile)
+    draft.seller.street.competingEvidence = { value: 'Other street' }
+    const result = applySellerProfile(draft, profile)
+    expect(result.seller.street.competingEvidence).toEqual({
+      value: 'Other street',
+    })
+    expect(profileAssociationIsCurrent(result)).toBe(false)
+  })
+
+  it('exports after each suggestion and matching PDF evidence has been reviewed', () => {
+    const saved = {
+      ...mockInvoice.seller,
+      iban: mockInvoice.payment.iban,
+      bic: mockInvoice.payment.bic,
+    }
+    const draft = reviewedProfileDraft()
+    draft.seller.street = { status: 'missing' }
+    draft.seller.name = {
+      value: saved.name,
+      status: 'extracted',
+      source: { page: 1, sourceText: saved.name, sourceItemIds: ['name'] },
+    }
+    const proposed = applySellerProfile(draft, saved)
+    expect(() => verifyInvoiceDraft(proposed)).toThrow()
+    proposed.seller.name = confirmDraftField(proposed.seller.name)
+    proposed.seller.street = confirmDraftField(proposed.seller.street)
+    const reviewed = applySellerProfile(proposed, saved)
+    expect(profileAssociationIsCurrent(reviewed)).toBe(true)
+    expect(verifyInvoiceDraft(reviewed).seller.name).toBe(saved.name)
   })
 })
