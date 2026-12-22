@@ -17,6 +17,7 @@ describe('reviewed profile at the generation boundary', () => {
       { pdf, invoice: reviewedProfileInvoice() },
       logger,
       () => new Date('2026-01-01T00:00:00Z'),
+      () => Promise.resolve({ kind: 'compliant' }),
     )
     const xml = await extractZugferdXml(result.pdf)
     expect((await validateZugferdXml(xml)).valid).toBe(true)
@@ -42,6 +43,8 @@ describe('reviewed profile at the generation boundary', () => {
     const result = await generateEInvoice(
       { pdf, invoice },
       { info: () => {}, error: () => {} },
+      undefined,
+      () => Promise.resolve({ kind: 'compliant' }),
     )
     const xml = await extractZugferdXml(result.pdf)
     expect(xml).toContain('INV-1 &amp; 2')

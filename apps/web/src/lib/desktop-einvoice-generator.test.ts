@@ -81,6 +81,25 @@ describe('desktop e-invoice generator', () => {
     })
   })
 
+  it('shows actionable PDF/A validation details', async () => {
+    const body = new TextEncoder().encode(
+      JSON.stringify({
+        error: {
+          code: 'VALIDATION_FAILED',
+          message: 'PDF/A invalid.',
+          details: ['PDF/A-3b: 6.2.11.4.1'],
+        },
+      }),
+    )
+    invoke.mockResolvedValue([1, 166, ...body])
+    await expect(
+      createDesktopEInvoiceGenerator().generate(
+        new Uint8Array([1]),
+        parseVerifiedInvoice(mockInvoice),
+      ),
+    ).rejects.toMatchObject({ message: 'PDF/A invalid. PDF/A-3b: 6.2.11.4.1' })
+  })
+
   it('keeps desktop builds on IPC even without a Tauri bridge', async () => {
     vi.resetModules()
     vi.stubEnv('MODE', 'desktop')

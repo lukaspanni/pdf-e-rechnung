@@ -49,7 +49,12 @@ describe('payment anchors at the API boundary', () => {
           },
         }),
       )
-      const result = await handleGenerateEInvoiceForm(form, logger)
+      const result = await handleGenerateEInvoiceForm(
+        form,
+        logger,
+        undefined,
+        () => Promise.resolve({ kind: 'compliant' }),
+      )
       expect(result.status).toBe(200)
       if (typeof result.body === 'string')
         throw new Error('Expected PDF response')

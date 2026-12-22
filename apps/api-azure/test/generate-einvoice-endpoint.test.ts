@@ -10,6 +10,7 @@ import { handleGenerateEInvoiceForm } from '../src/http/generate-einvoice-endpoi
 import type { Logger } from '@app/einvoice-service'
 
 const logger: Logger = { info: () => {}, error: () => {} }
+const pdfaPass = () => Promise.resolve({ kind: 'compliant' as const })
 
 function formWithPdf(pdf: Blob) {
   const form = new FormData()
@@ -62,7 +63,12 @@ describe('generate e-invoice endpoint', () => {
       discountedPayableAmountMinor: 34986,
       netPayableAmountMinor: 35700,
     })
-    const result = await handleGenerateEInvoiceForm(form, logger)
+    const result = await handleGenerateEInvoiceForm(
+      form,
+      logger,
+      undefined,
+      pdfaPass,
+    )
     expect(result.status).toBe(200)
     if (typeof result.body === 'string')
       throw new Error('Expected PDF response')
@@ -100,7 +106,12 @@ describe('generate e-invoice endpoint', () => {
         },
       }),
     )
-    const result = await handleGenerateEInvoiceForm(form, logger)
+    const result = await handleGenerateEInvoiceForm(
+      form,
+      logger,
+      undefined,
+      pdfaPass,
+    )
     expect(result.status).toBe(200)
     if (typeof result.body === 'string')
       throw new Error('Expected PDF response')

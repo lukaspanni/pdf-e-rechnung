@@ -36,13 +36,29 @@ Factur-X library is isolated in `@app/zugferd-adapter`. Replacing Azure later
 means implementing a new platform adapter, not changing invoice generation.
 
 Generation is stateless: a verified invoice and source PDF enter memory, and a
-PDF with embedded EN 16931 XML is returned. The embedded XML is validated and
-checked after embedding; the PDF container itself is not independently checked
-for PDF/A conformance, and arbitrary input PDFs are not converted to PDF/A.
+PDF with embedded EN 16931 XML is returned only after XML checks and an
+independent PDF/A-3b validation of the **final PDF**. Validation fails closed:
+nonconforming PDFs and validator failures prevent export. Input PDFs are not
+converted; use a suitable PDF/A source. A PDF/A pass alone does not establish
+full ZUGFeRD conformance or visual/XML agreement.
 The Flex Consumption Terraform config uses
 512 MB instances and configures no Always Ready instances. Its storage account
 is limited to Functions deployment/runtime infrastructure, not invoice data;
-generated invoice documents are never persisted.
+the application does not persist generated invoice documents there. veraPDF
+may write decoded PDF content to a private temporary directory, removed after
+validation. An abrupt machine or process crash can leave restricted temporary
+files behind. Protect the runtime's temporary storage and review stale
+`einvoice-pdfa-*` / `einvoice-desktop-*` directories when no export is running.
+
+For the Node HTTP server and Azure Functions, install veraPDF CLI 1.30.4 and a
+Java 21 runtime, then set `EINVOICE_VERAPDF_JAR` to the absolute path of
+`cli-1.30.4.jar` and `EINVOICE_JAVA_EXECUTABLE` to the Java executable. Both
+must be available within the deployed environment. The PDF is passed to the
+validator over a local process pipe, not sent to an external service. Each
+worker allows one validation at a time, with a 60-second timeout and a 192 MiB
+Java heap limit; the Azure 512 MiB configuration has not been load-tested with
+this validator. On non-Windows hosts, an abruptly killed worker may leave its
+validator process running; monitor and terminate stale processes after a crash.
 
 **Payment limitation:** the XML currently uses the gross total as the amount
 due. Prepayments, payment rounding and other adjustments are not supported or
@@ -63,6 +79,16 @@ Bun sidecar for each export, communicating through Tauri IPC and process pipes.
 Desktop exports do not use the HTTP server or port 7071. Bun compiles the backend
 and runtime into a target-specific executable, including for cross-compilation;
 the build also packages the XML validation schemas. Bun and Rust are required.
+The build additionally requires a JDK 21 with `jlink`; it downloads the pinned
+veraPDF 1.30.4 installer and verifies its SHA-256 before building a bundled Java
+runtime and validator. For offline builds, set `EINVOICE_VERAPDF_INSTALLER` to
+the previously downloaded installer ZIP. First build requires network access
+unless that file is provided.
+
+veraPDF is distributed under MPL-2.0 or GPL-3.0-or-later; its source and
+licenses are available at [veraPDF/veraPDF-apps](https://github.com/veraPDF/veraPDF-apps/tree/v1.30.4).
+Third-party notices are included in the veraPDF JAR and Java runtime's `legal`
+directory. The Java runtime inherits the license of the JDK used to build it.
 
 ```bash
 pnpm desktop       # development

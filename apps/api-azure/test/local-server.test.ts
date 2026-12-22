@@ -5,7 +5,7 @@ import { mockInvoice } from '../../../packages/invoice-core/src/mock-invoice'
 import { createLocalServer } from '../src/local-server'
 
 describe('local Node API', () => {
-  const server = createLocalServer()
+  const server = createLocalServer(() => Promise.resolve({ kind: 'compliant' }))
   afterEach(async () => {
     if (server.listening) {
       await new Promise<void>((resolve, reject) =>

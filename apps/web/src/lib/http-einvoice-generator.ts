@@ -22,6 +22,15 @@ export async function throwGenerationError(response: Response): Promise<never> {
         if ('message' in error && typeof error.message === 'string')
           message = error.message
         if ('code' in error && typeof error.code === 'string') code = error.code
+        if ('details' in error && Array.isArray(error.details)) {
+          const details = error.details
+            .filter(
+              (detail: unknown): detail is string => typeof detail === 'string',
+            )
+            .slice(0, 5)
+            .map((detail: string) => detail.slice(0, 200))
+          if (details.length) message += ` ${details.join('; ')}`
+        }
       }
     }
   } catch {

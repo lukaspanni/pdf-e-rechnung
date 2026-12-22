@@ -28,6 +28,9 @@ describe('generateEInvoice', () => {
   const now = vi.fn(() => new Date('2026-01-01T00:00:00Z'))
   const invoice = parseVerifiedInvoice(mockInvoice)
   const pdf = new Uint8Array([37, 80, 68, 70, 45, 1, 2])
+  const validatePdfa = vi.fn(() =>
+    Promise.resolve({ kind: 'compliant' as const }),
+  )
 
   beforeEach(() => vi.clearAllMocks())
 
@@ -47,14 +50,43 @@ describe('generateEInvoice', () => {
     })
 
     await expect(
-      generateEInvoice({ invoice, pdf }, typedLogger, now),
+      generateEInvoice({ invoice, pdf }, typedLogger, now, validatePdfa),
     ).resolves.toEqual({
       pdf: generated,
       profile: 'EN16931',
     })
     expect(generateZugferdPdf).toHaveBeenCalledWith(pdf, invoice)
     expect(validateZugferdXml).toHaveBeenCalledOnce()
+    expect(validatePdfa).toHaveBeenCalledWith(generated)
     expect(logger.info).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not deliver the PDF when the final PDF/A check fails or is unavailable', async () => {
+    const generated = new Uint8Array([3, 4])
+    vi.mocked(generateZugferdPdf).mockResolvedValue(generated)
+    vi.mocked(extractZugferdXml).mockResolvedValue('invoice')
+    vi.mocked(createZugferdXml).mockResolvedValue('invoice')
+    vi.mocked(validateZugferdXml).mockResolvedValue({
+      valid: true,
+      profile: 'en16931',
+      errors: [],
+    })
+    await expect(
+      generateEInvoice({ invoice, pdf }, typedLogger, now, () =>
+        Promise.resolve({
+          kind: 'noncompliant',
+          clauses: ['6.2.11.4.1'],
+        }),
+      ),
+    ).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED',
+      details: ['PDF/A-3b: 6.2.11.4.1'],
+    })
+    await expect(
+      generateEInvoice({ invoice, pdf }, typedLogger, now),
+    ).rejects.toMatchObject({
+      code: 'PDFA_VALIDATION_UNAVAILABLE',
+    })
   })
 
   it('maps invalid requests to structured application errors', async () => {

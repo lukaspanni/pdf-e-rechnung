@@ -9,6 +9,8 @@ use std::{
 };
 
 pub const UNAVAILABLE: &str = "Der lokale Rechnungsdienst ist nicht verfügbar. Bitte starten Sie die Desktop-App neu und versuchen Sie es erneut.";
+const BUSY: &str =
+    "Eine Rechnung wird bereits erstellt. Bitte versuchen Sie es nach Abschluss erneut.";
 const MAX_PDF: usize = 25 * 1024 * 1024;
 const MAX_INVOICE: usize = 2 * 1024 * 1024;
 const MAX_RESPONSE: u64 = 64 * 1024 * 1024;
@@ -64,7 +66,17 @@ fn sidecar_command(executable: &Path, resource: &Path) -> Command {
     let mut command = Command::new(executable);
     command
         .arg("--desktop-ipc")
-        .env("EINVOICE_DESKTOP_RESOURCE_DIR", resource);
+        .env("EINVOICE_DESKTOP_RESOURCE_DIR", resource)
+        .env(
+            "EINVOICE_JAVA_EXECUTABLE",
+            resource
+                .join("pdfa/runtime/bin")
+                .join(format!("java{}", std::env::consts::EXE_SUFFIX)),
+        )
+        .env(
+            "EINVOICE_VERAPDF_JAR",
+            resource.join("pdfa/verapdf/bin/cli-1.30.4.jar"),
+        );
     command
 }
 
@@ -89,7 +101,28 @@ fn run_sidecar(
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
+    let mut list = processes.0.lock().map_err(|_| UNAVAILABLE.to_string())?;
+    if list.stopping {
+        return Err(UNAVAILABLE.into());
+    }
+    if !list.children.is_empty() {
+        return Err(BUSY.into());
+    }
+    let temp = tempfile::Builder::new()
+        .prefix("einvoice-desktop-")
+        .tempdir()
+        .map_err(|_| UNAVAILABLE.to_string())?;
+    command.env("EINVOICE_PDFA_TEMP_PARENT", temp.path());
     let mut child = command.spawn().map_err(|_| UNAVAILABLE.to_string())?;
+    #[cfg(windows)]
+    let _job = match process_job::attach(&child) {
+        Ok(job) => job,
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(UNAVAILABLE.into());
+        }
+    };
     let (stdin, stdout) = match (child.stdin.take(), child.stdout.take()) {
         (Some(stdin), Some(stdout)) => (stdin, stdout),
         _ => {
@@ -100,26 +133,8 @@ fn run_sidecar(
     };
     let id = child.id();
     let child = Arc::new(Mutex::new(child));
-    {
-        let mut list = match processes.0.lock() {
-            Ok(list) => list,
-            Err(_) => {
-                if let Ok(mut child) = child.lock() {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
-                return Err(UNAVAILABLE.into());
-            }
-        };
-        if list.stopping {
-            if let Ok(mut child) = child.lock() {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-            return Err(UNAVAILABLE.into());
-        }
-        list.children.insert(id, child.clone());
-    }
+    list.children.insert(id, child.clone());
+    drop(list);
 
     // Kill stalled startup or generation, also unblocking pipe reads/writes.
     let (signal, events) = mpsc::channel();
@@ -154,10 +169,59 @@ fn run_sidecar(
     if let Ok(mut list) = processes.0.lock() {
         list.children.remove(&id);
     }
+    #[cfg(windows)]
+    drop(_job);
+    if temp.close().is_err() {
+        return Err(UNAVAILABLE.into());
+    }
     if !status.is_some_and(|status| status.success()) {
         return Err(UNAVAILABLE.into());
     }
     result
+}
+
+#[cfg(windows)]
+mod process_job {
+    use std::{
+        io,
+        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        process::Child,
+        ptr,
+    };
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    pub fn attach(child: &Child) -> io::Result<OwnedHandle> {
+        // The job owns the child and its Java descendants; closing the handle kills them.
+        let handle = unsafe { CreateJobObjectW(ptr::null(), ptr::null()) };
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: CreateJobObjectW returned a new, non-null owned handle.
+        let job = unsafe { OwnedHandle::from_raw_handle(handle) };
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: the handle and limits structure remain valid during both calls.
+        let configured = unsafe {
+            SetInformationJobObject(
+                job.as_raw_handle(),
+                JobObjectExtendedLimitInformation,
+                (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        };
+        if configured == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: both handles are live and owned by this process.
+        if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(job)
+    }
 }
 
 fn exchange(
@@ -214,6 +278,12 @@ mod tests {
         assert!(command.get_envs().any(|(key, value)| {
             key == "EINVOICE_DESKTOP_RESOURCE_DIR"
                 && value.is_some_and(|value| value == "resources")
+        }));
+        assert!(command.get_envs().any(|(key, value)| {
+            key == "EINVOICE_VERAPDF_JAR"
+                && value.is_some_and(|value| {
+                    value == Path::new("resources").join("pdfa/verapdf/bin/cli-1.30.4.jar")
+                })
         }));
     }
 
@@ -292,6 +362,25 @@ mod tests {
     }
 
     #[test]
+    fn removes_private_files_when_sidecar_stalls() {
+        let capture = tempfile::tempdir().unwrap();
+        let path = capture.path().join("path");
+        let mut command = node("const fs=require('node:fs');const path=require('node:path');const dir=process.env.EINVOICE_PDFA_TEMP_PARENT;fs.writeFileSync(process.env.EINV_TEST_CAPTURE,dir);fs.writeFileSync(path.join(dir,'synthetic'),'test');process.stdout.write('EINV1\\n');process.stdin.resume();setInterval(()=>{},1000);");
+        command.env("EINV_TEST_CAPTURE", &path);
+        let result = run_sidecar(
+            Processes::default(),
+            command,
+            b"pdf".to_vec(),
+            "{}".into(),
+            Duration::from_secs(2),
+            Duration::from_millis(300),
+        );
+        assert!(result.is_err());
+        let directory = std::fs::read_to_string(path).unwrap();
+        assert!(!Path::new(&directory).exists());
+    }
+
+    #[test]
     fn shutdown_stops_running_and_future_exports() {
         let processes = Processes::default();
         let worker_processes = processes.clone();
@@ -308,5 +397,62 @@ mod tests {
         assert!(worker.join().unwrap().is_err());
         assert!(run_test_process(processes.clone(), "process.exit(0)").is_err());
         assert!(processes.0.lock().unwrap().children.is_empty());
+    }
+
+    #[test]
+    fn limits_concurrent_exports() {
+        let processes = Processes::default();
+        let worker_processes = processes.clone();
+        let worker = thread::spawn(move || {
+            run_test_process(worker_processes, "setInterval(() => {}, 1000)")
+        });
+        for _ in 0..100 {
+            if !processes.0.lock().unwrap().children.is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            run_sidecar(
+                processes.clone(),
+                Command::new("missing-einvoice-test-executable"),
+                b"pdf".to_vec(),
+                "{}".into(),
+                Duration::from_secs(2),
+                Duration::from_secs(2),
+            ),
+            Err(BUSY.into())
+        );
+        processes.shutdown();
+        assert!(worker.join().unwrap().is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn closing_job_stops_descendant_processes() {
+        use std::{io::BufRead, time::SystemTime};
+        let unique = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("einvoice-job-test-{}-{unique}", std::process::id()));
+        std::fs::create_dir(&directory).unwrap();
+        let marker = directory.join("unexpected");
+        let mut command = node("const {spawn}=require('node:child_process'); const c=spawn(process.execPath,['-e',`console.log('ready');setTimeout(()=>require('node:fs').writeFileSync(process.env.EINV_TEST_MARKER,'x'),800)`],{stdio:['ignore','pipe','ignore']});c.stdout.pipe(process.stdout);setTimeout(()=>process.exit(1),3000);");
+        command
+            .env("EINV_TEST_MARKER", &marker)
+            .stdout(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        let job = process_job::attach(&child).unwrap();
+        let mut output = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut ready = String::new();
+        output.read_line(&mut ready).unwrap();
+        assert_eq!(ready.trim(), "ready");
+        drop(job);
+        child.wait().unwrap();
+        thread::sleep(Duration::from_millis(1200));
+        assert!(!marker.exists());
+        std::fs::remove_dir(directory).unwrap();
     }
 }

@@ -2,8 +2,9 @@ import { createServer } from 'node:http'
 import { createNodeLogger } from './platform/node-cloud-platform'
 import { handleGenerateEInvoiceForm } from './http/generate-einvoice-endpoint'
 import { maxUploadBytes, uploadTooLargeResponse } from './http/upload-limit'
+import type { PdfaValidator } from '@app/einvoice-service'
 
-export function createLocalServer() {
+export function createLocalServer(pdfaValidator?: PdfaValidator) {
   return createServer(async (incoming, outgoing) => {
     outgoing.setHeader('access-control-allow-origin', '*')
     if (
@@ -54,7 +55,12 @@ export function createLocalServer() {
         body: Buffer.concat(chunks),
       })
       const form = await request.formData()
-      const result = await handleGenerateEInvoiceForm(form, createNodeLogger())
+      const result = await handleGenerateEInvoiceForm(
+        form,
+        createNodeLogger(),
+        undefined,
+        pdfaValidator,
+      )
       outgoing.writeHead(result.status, result.headers)
       outgoing.end(result.body)
     } catch {

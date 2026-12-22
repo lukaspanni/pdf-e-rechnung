@@ -3,7 +3,7 @@ import { mkdtemp, rmdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PDFDocument } from 'pdf-lib'
+import { PDFDocument, StandardFonts } from 'pdf-lib'
 import { describe, expect, it } from 'vitest'
 import { mockInvoice } from '../../../packages/invoice-core/src/mock-invoice'
 
@@ -22,6 +22,7 @@ function request(invoice: string, pdf: Uint8Array): Buffer {
 function runSidecar(
   input: Buffer,
   resourceDirectory?: string,
+  missingValidator = false,
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const executable = process.env['DESKTOP_TEST_EXECUTABLE']
@@ -40,6 +41,9 @@ function runSidecar(
           ...process.env,
           EINVOICE_DESKTOP_RESOURCE_DIR:
             resourceDirectory ?? process.env['DESKTOP_TEST_RESOURCE_DIR'],
+          ...(missingValidator
+            ? { EINVOICE_VERAPDF_JAR: '', EINVOICE_JAVA_EXECUTABLE: '' }
+            : {}),
         },
       },
     )
@@ -76,10 +80,51 @@ describe('desktop private pipe protocol', () => {
     const input = request(JSON.stringify(mockInvoice), pdf)
     const responses = await Promise.all([runSidecar(input), runSidecar(input)])
     for (const response of responses) {
-      expect(response.readUInt16BE()).toBe(200)
-      expect(response.subarray(2, 7).toString()).toBe('%PDF-')
+      if (
+        process.env['EINVOICE_VERAPDF_JAR'] &&
+        process.env['EINVOICE_JAVA_EXECUTABLE']
+      ) {
+        // The validator has a per-process limit; each desktop export uses its own process.
+        expect(response.readUInt16BE()).toBe(200)
+        expect(response.subarray(2, 7).toString()).toBe('%PDF-')
+      } else {
+        expect(response.readUInt16BE()).toBe(503)
+        expect(JSON.parse(response.subarray(2).toString())).toMatchObject({
+          error: { code: 'PDFA_VALIDATION_UNAVAILABLE' },
+        })
+      }
     }
   }, 30_000)
+
+  it('fails closed when the validator is unavailable', async () => {
+    const source = await PDFDocument.create()
+    source.addPage()
+    const input = request(JSON.stringify(mockInvoice), await source.save())
+    const response = await runSidecar(input, undefined, true)
+    expect(response.readUInt16BE()).toBe(503)
+    expect(JSON.parse(response.subarray(2).toString())).toMatchObject({
+      error: { code: 'PDFA_VALIDATION_UNAVAILABLE' },
+    })
+  }, 30_000)
+
+  it.skipIf(
+    !process.env['EINVOICE_VERAPDF_JAR'] ||
+      !process.env['EINVOICE_JAVA_EXECUTABLE'],
+  )(
+    'rejects a final PDF with a non-embedded font',
+    async () => {
+      const source = await PDFDocument.create()
+      const font = await source.embedFont(StandardFonts.Helvetica)
+      source.addPage().drawText('Synthetic control', { font })
+      const input = request(JSON.stringify(mockInvoice), await source.save())
+      const response = await runSidecar(input)
+      expect(response.readUInt16BE()).toBe(422)
+      expect(JSON.parse(response.subarray(2).toString())).toMatchObject({
+        error: { code: 'VALIDATION_FAILED' },
+      })
+    },
+    30_000,
+  )
 
   it('fails closed if the configured desktop schemas are missing', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'einvoice-empty-schemas-'))
