@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "identifier": "de.pdferechnung.desktop",
   "build": {
-    "beforeDevCommand": "pnpm --filter @app/desktop build:sidecar && pnpm --filter @app/web dev",
+    "beforeDevCommand": "pnpm --filter @app/desktop build:sidecar && pnpm --filter @app/web dev --mode desktop",
     "devUrl": "http://localhost:3000",
     "beforeBuildCommand": "pnpm --filter @app/web build --mode desktop && pnpm --filter @app/desktop build:sidecar",
     "frontendDist": "../../web/dist"
@@ -27,6 +27,9 @@
     "active": true,
     "targets": "all",
     "icon": ["icons/icon.ico", "icons/icon.icns", "icons/icon.png"],
-    "externalBin": ["binaries/einvoice-api"]
+    "externalBin": ["binaries/einvoice-api"],
+    "resources": {
+      "target/desktop-resources/xsd/facturx/en16931/": "xsd/facturx/en16931/"
+    }
   }
 }

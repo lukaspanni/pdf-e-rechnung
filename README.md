@@ -35,11 +35,20 @@ deployment adapter; Azure Functions and its HTTP types stay in that app. The
 Factur-X library is isolated in `@app/zugferd-adapter`. Replacing Azure later
 means implementing a new platform adapter, not changing invoice generation.
 
-Generation is stateless: verified invoice plus source PDF enter memory, a
-validated EN 16931 PDF is returned. The Flex Consumption Terraform config uses
+Generation is stateless: a verified invoice and source PDF enter memory, and a
+PDF with embedded EN 16931 XML is returned. The embedded XML is validated and
+checked after embedding; the PDF container itself is not independently checked
+for PDF/A conformance, and arbitrary input PDFs are not converted to PDF/A.
+The Flex Consumption Terraform config uses
 512 MB instances and configures no Always Ready instances. Its storage account
 is limited to Functions deployment/runtime infrastructure, not invoice data;
 generated invoice documents are never persisted.
+
+**Payment limitation:** the XML currently uses the gross total as the amount
+due. Prepayments, payment rounding and other adjustments are not supported or
+reliably detected, and export is not blocked when the printed payable differs.
+Do not export an invoice unless its unconditional amount due has been checked
+against the gross total.
 
 The same multipart endpoint also runs as a plain Node HTTP server, without Azure
 Functions Core Tools or Azure resources. Start `pnpm dev:api` in one terminal
@@ -49,10 +58,11 @@ default; Vite proxies `/api` to it. Set `PORT` to override the API port, or set
 
 ## Desktop app
 
-The Tauri desktop wrapper serves the same web app and starts the local HTTP
-backend as a standalone Bun sidecar. Bun compiles the backend and runtime into
-a target-specific executable, including for cross-compilation. Bun and Rust are
-required.
+The Tauri desktop wrapper serves the same web app and starts a private bundled
+Bun sidecar for each export, communicating through Tauri IPC and process pipes.
+Desktop exports do not use the HTTP server or port 7071. Bun compiles the backend
+and runtime into a target-specific executable, including for cross-compilation;
+the build also packages the XML validation schemas. Bun and Rust are required.
 
 ```bash
 pnpm desktop       # development

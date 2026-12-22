@@ -22,6 +22,8 @@ const result = spawnSync(
   [
     'build',
     '--compile',
+    '--no-compile-autoload-dotenv',
+    '--no-compile-autoload-bunfig',
     '--minify',
     '--bytecode',
     '--format=esm',
