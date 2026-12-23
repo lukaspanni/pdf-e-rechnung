@@ -8,10 +8,15 @@ import {
   profileSellerReleaseIsCurrent,
 } from './seller-profile'
 import { retainedVatCopyConflict } from './vat-occurrence'
-import { invoiceReviewBinding, paymentEvidence, paymentReviewBinding, unconditionalPaymentAmounts, zeroVatReviewBinding } from './export-review'
+import { exportReviewSchema } from './export-review-schema'
+import { isSourcePdfIdentity } from './pdf-identity'
+import { draftPaymentReviewIssue, invoiceReviewBinding, paymentEvidence, unconditionalPaymentAmounts, zeroVatReviewBinding } from './export-review'
 import type { DraftPaymentConditions } from './payment-conditions'
 
 export { calculateLineAmount } from './line-amount'
+export { assertSourcePdfIdentity, isSourcePdfIdentity, sourcePdfIdentity } from './pdf-identity'
+export { unconditionalPayableObservations } from './payable-observations'
+export { mergePayableObservations } from './export-review'
 export { clearExportReviews, confirmPaymentReview, confirmZeroVatReview, invalidateExportReviews, invoiceReviewBinding, paymentReviewBinding, unconditionalPaymentAmounts, zeroVatReviewBinding } from './export-review'
 export {
   confirmRetainedVatCopy,
@@ -126,10 +131,7 @@ export const invoiceSchema = z
       terms: z.string().refine((value) => value.trim().length > 0).optional(),
       conditions: paymentConditionsSchema.optional(),
     }),
-    review: z.object({
-      payment: z.object({ payableMinor: money, confirmed: z.literal(true), binding: z.string().min(1), evidence: z.object({ texts: z.array(z.string()), amounts: z.array(money) }) }),
-      zeroVat: z.object({ confirmed: z.literal(true), binding: z.string().min(1) }).optional(),
-    }).optional(),
+    review: exportReviewSchema.optional(),
   })
   .superRefine((invoice, context) => {
     const add = (path: Array<string | number>, message: string) =>
@@ -468,12 +470,8 @@ export function verifyInvoiceDraft(draft: InvoiceDraft): VerifiedInvoice {
     throw new Error('Bitte die Umsatzsteuer-ID des Empfängers für Reverse Charge angeben und prüfen.')
   if (hasZeroVat && (!draft.zeroVatReviewBinding || draft.zeroVatReviewBinding !== zeroVatReviewBinding(draft)))
     throw new Error('Kategorie und zugehörige 0-%-Positionen mit der PDF vergleichen und bestätigen.')
-  if (!draft.payment.printedPayable || resolvedField(draft.payment.printedPayable) === undefined || draft.payment.printedPayable.value === undefined || !Number.isSafeInteger(draft.payment.printedPayable.value) || draft.payment.printedPayable.value < 0)
-    throw new Error('Unbedingten Zahlbetrag aus der PDF eingeben.')
-  if (draft.payment.printedPayable.value !== resolvedField(draft.grossTotalMinor))
-    throw new Error('Der unbedingte Zahlbetrag weicht von der Bruttosumme ab. Anzahlungen und Rundungen werden nicht unterstützt.')
-  if (!draft.payment.reviewBinding || draft.payment.reviewBinding !== paymentReviewBinding(draft))
-    throw new Error('Bruttosumme, Währung, unbedingten Zahlbetrag und Zahlungsdaten mit der aktuellen PDF vergleichen und bestätigen.')
+  const paymentIssue = draftPaymentReviewIssue(draft)
+  if (paymentIssue) throw new Error(paymentIssue)
   const value = {
     number: resolvedField(draft.number),
     issueDate: resolvedField(draft.issueDate),
@@ -546,11 +544,14 @@ export function verifyInvoiceDraft(draft: InvoiceDraft): VerifiedInvoice {
         : {}),
     },
   }
+  if (!isSourcePdfIdentity(draft.sourcePdfIdentity) || draft.sourcePdfIdentity !== draft.documentIdentity)
+    throw new Error('Die Identität der Quelldatei fehlt. PDF erneut öffnen und prüfen.')
   const invoice = invoiceSchema.parse(value)
   const evidence = paymentEvidence(draft)
-  const binding = invoiceReviewBinding(invoice, evidence)
+  const binding = invoiceReviewBinding(invoice, evidence, draft.sourcePdfIdentity)
   return parseVerifiedInvoice({ ...invoice, review: {
-    payment: { payableMinor: draft.payment.printedPayable.value, confirmed: true, binding, evidence },
+    sourcePdfIdentity: draft.sourcePdfIdentity,
+    payment: { payableMinor: draft.payment.printedPayable?.value, confirmed: true, binding, evidence },
     ...(hasZeroVat ? { zeroVat: { confirmed: true, binding } } : {}),
   } })
 }
@@ -562,10 +563,13 @@ export function parseVerifiedInvoice(value: unknown): VerifiedInvoice {
     throw new Error('Zahlbetrag und Zahlungsdaten müssen für diese Rechnung ausdrücklich geprüft werden.')
   if (invoice.review.payment.payableMinor !== invoice.grossTotalMinor)
     throw new Error('Unbedingter Zahlbetrag und Bruttosumme stimmen nicht überein; Anzahlungen und Rundungen werden nicht unterstützt.')
+  if (invoice.review.payment.evidence.observations?.some((item) => item.ambiguous))
+    throw new Error('Mehrdeutige Zuordnung eines Zahlbetrags in der PDF; Export nicht unterstützt.')
   const observed = [
     ...(invoice.payment.conditions?.netPayableAmountMinor === undefined ? [] : [invoice.payment.conditions.netPayableAmountMinor]),
     ...unconditionalPaymentAmounts(invoice.payment.terms ?? ''),
     ...invoice.review.payment.evidence.amounts,
+    ...(invoice.review.payment.evidence.observations?.map((item) => item.amountMinor) ?? []),
     ...invoice.review.payment.evidence.texts.flatMap(unconditionalPaymentAmounts),
   ]
   if (observed.some((amount) => amount !== invoice.review?.payment.payableMinor))
@@ -599,6 +603,13 @@ export type FieldSource = {
   fragments?: Array<Omit<FieldSource, 'fragments'>>
   /** Character ranges in sourceText, mapping back to individual PDF items. */
   textSegments?: Array<{ start: number; end: number; itemId: string; boundingBox?: { x: number; y: number; width: number; height: number } }>
+}
+
+export type PayableSourceObservation = {
+  amountMinor: number
+  source: Pick<FieldSource, 'page' | 'sourceText' | 'sourceItemIds' | 'boundingBox'>
+  /** Competing layout associations must not be used as proof of a payable. */
+  ambiguous?: true
 }
 
 export type DraftField<T> = {
@@ -638,6 +649,8 @@ export type DraftParty = {
 
 export type InvoiceDraft = {
   documentIdentity?: string
+  /** Only present when documentIdentity hashes the exact source PDF bytes. */
+  sourcePdfIdentity?: string
   profileAssociation?: { profileRevision: string; binding: string }
   profileSellerRelease?: { profileRevision: string; binding: string }
   profileAccountRelease?: { profileRevision: string; binding: string }
@@ -705,6 +718,8 @@ export type InvoiceDraft = {
     derivedDueDate?: { date: string; key: string }
     printedPayable?: DraftField<number>
     reviewBinding?: string
+    payableObservations?: Array<PayableSourceObservation>
+    latestPayableObservations?: Array<PayableSourceObservation>
   }
 }
 
@@ -811,6 +826,12 @@ export function validateInvoiceDraft(
   draft: InvoiceDraft,
 ): Array<DraftValidationIssue> {
   const issues: Array<DraftValidationIssue> = []
+  draft.duplicatePageProposals?.forEach((proposal, index) => {
+    if (proposal.decision === 'pending')
+      issues.push({ path: `duplicatePageProposals.${index}`, message: `Seiten ${proposal.originalPage} und ${proposal.copyPage} vergleichen und Übernahme auswählen`, severity: 'error' })
+  })
+  if (!isSourcePdfIdentity(draft.sourcePdfIdentity) || draft.sourcePdfIdentity !== draft.documentIdentity)
+    issues.push({ path: 'global', message: 'Identität der Quelldatei fehlt. PDF erneut öffnen und prüfen.', severity: 'error' })
   const hasZeroVat = effectiveInvoiceLines(draft).some((line) => line.vatRateBasisPoints.value === 0) || draft.vatBreakdown.some((vat) => vat.rateBasisPoints.value === 0)
   const category = draft.zeroVatCategory?.value
   if (hasZeroVat && (!draft.zeroVatCategory || resolvedField(draft.zeroVatCategory) === undefined || !draft.zeroVatReviewBinding || draft.zeroVatReviewBinding !== zeroVatReviewBinding(draft)))
@@ -821,15 +842,8 @@ export function validateInvoiceDraft(
     issues.push({ path: 'zeroVatExemptionReason', message: 'Grund für die gewählte Umsatzsteuerkategorie erneut prüfen', severity: 'error' })
   if (hasZeroVat && category === 'AE' && (!draft.buyer.vatId || !resolvedField(draft.buyer.vatId)?.trim()))
     issues.push({ path: 'buyer.vatId', message: 'Umsatzsteuer-ID des Empfängers für Reverse Charge angeben und prüfen', severity: 'error' })
-  const payable = draft.payment.printedPayable?.value
-  if (payable === undefined || !draft.payment.printedPayable || resolvedField(draft.payment.printedPayable) === undefined || !Number.isSafeInteger(payable) || payable < 0)
-    issues.push({ path: 'payment.printedPayable', message: 'Unbedingten Zahlbetrag aus der PDF eingeben', severity: 'error' })
-  else if (draft.grossTotalMinor.value !== payable)
-    issues.push({ path: 'payment.printedPayable', message: 'Zahlbetrag weicht von der Bruttosumme ab; Anzahlungen und Rundungen werden nicht unterstützt', severity: 'error' })
-  else if ([...paymentEvidence(draft).amounts, ...paymentEvidence(draft).texts.flatMap(unconditionalPaymentAmounts)].some((amount) => amount !== payable))
-    issues.push({ path: 'payment.printedPayable', message: 'Zahlungsdaten enthalten einen widersprechenden unbedingten Zahlbetrag; Rechnung prüfen, Export nicht unterstützt', severity: 'error' })
-  else if (!draft.payment.reviewBinding || draft.payment.reviewBinding !== paymentReviewBinding(draft))
-    issues.push({ path: 'payment.printedPayable', message: 'Brutto, Währung, Zahlbetrag und Zahlungsdaten mit der PDF vergleichen und bestätigen', severity: 'error' })
+  const paymentIssue = draftPaymentReviewIssue(draft)
+  if (paymentIssue) issues.push({ path: 'payment.printedPayable', message: paymentIssue, severity: 'error' })
   if (paymentDeadlineRequired(draft.grossTotalMinor.value, draft.dueDate.value, draft.payment.terms.value))
     issues.push({ path: 'payment.terms', message: 'BR-CO-25: Bei positivem Zahlbetrag Fälligkeit oder Zahlungsbedingungen angeben.', severity: 'error' })
   const parsedPayment = parsePaymentConditions(draft.payment.terms.value ?? '')
@@ -1087,7 +1101,7 @@ export function validateInvoiceDraft(
         for (const issue of error.issues)
           issues.push({ path: issue.path.join('.'), message: issue.message, severity: 'error' })
       } else {
-        issues.push({ path: 'number', message: error instanceof Error ? error.message : 'Rechnung erneut prüfen', severity: 'error' })
+        issues.push({ path: 'global', message: error instanceof Error ? error.message : 'Rechnung erneut prüfen', severity: 'error' })
       }
     }
   }

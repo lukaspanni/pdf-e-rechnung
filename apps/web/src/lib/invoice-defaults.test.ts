@@ -93,7 +93,7 @@ describe('invoice suggestions', () => {
     }
     draft.payment.iban = set(mockInvoice.payment.iban)
     draft.payment.bic = set(mockInvoice.payment.bic ?? '')
-    draft.payment.printedPayable = set(35700)
+    draft.payment.printedPayable = editDraftField({ status: 'missing' }, 35700)
     draft = confirmPaymentReview(draft)
     expect(() => verifyInvoiceDraft(draft)).not.toThrow()
     draft.issueDate = { status: 'missing' }

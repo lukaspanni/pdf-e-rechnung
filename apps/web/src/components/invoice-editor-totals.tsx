@@ -47,7 +47,7 @@ export function InvoiceTotals({
   return (
     <>
       <section className="border-b border-stone-200 px-4 py-4">
-        <div className="mb-3 flex items-center justify-between">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold">Umsatzsteueraufschlüsselung</h2>
           <Button
             id="invoice-vat-add"

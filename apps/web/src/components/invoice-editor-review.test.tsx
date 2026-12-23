@@ -511,7 +511,7 @@ describe('invoice review controls', () => {
     for (const [label, id] of [
       ['Rechnungssteller · Name', 'invoice-seller-name-confirm'],
       ['Zahlung · BIC', 'invoice-payment-bic-confirm'],
-      ['Position 1 · unitCode', 'invoice-lines-0-unitCode-confirm'],
+      ['Position 1 · Einheit', 'invoice-lines-0-unitCode-confirm'],
     ] as const) {
       expect(
         within(checklist).getByRole('button', { name: new RegExp(label) }),

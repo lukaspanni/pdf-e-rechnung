@@ -1,6 +1,8 @@
 import {
-  clearExportReviews,
+  invalidateExportReviews,
+  isSourcePdfIdentity,
   matchOccurrence,
+  mergePayableObservations,
   occurrenceSourceKey,
   reconcileVatOccurrences,
   refreshPaymentConditions,
@@ -32,16 +34,20 @@ export function reconcileExtraction(
   current: InvoiceDraft | null,
 ): InvoiceDraft {
   if (!current) return extracted
-  if (
-    current.documentIdentity &&
-    extracted.documentIdentity &&
-    current.documentIdentity !== extracted.documentIdentity
-  )
+  // The UI clears the draft on file selection. Two identity-less retry results
+  // may reconcile visible evidence, but can never retain export reviews.
+  if (current.documentIdentity !== extracted.documentIdentity)
     return extracted
   const sameDocument = Boolean(
     current.documentIdentity &&
     extracted.documentIdentity &&
     current.documentIdentity === extracted.documentIdentity,
+  )
+  const samePdf = Boolean(
+    sameDocument &&
+    isSourcePdfIdentity(current.sourcePdfIdentity) &&
+    current.sourcePdfIdentity === current.documentIdentity &&
+    extracted.sourcePdfIdentity === current.sourcePdfIdentity,
   )
   const field = <T>(
     next: DraftField<T>,
@@ -72,6 +78,16 @@ export function reconcileExtraction(
       ...(next.source ? { source: next.source } : {}),
     }
     const priorValue = previous.pdfEvidence?.value ?? previous.extractedValue
+    const priorSource = previous.pdfEvidence?.source ?? previous.source
+    if (
+      !previous.latestEvidenceMissing &&
+      !previous.competingEvidence &&
+      (next.value === priorValue ||
+        (priorValue === undefined && next.value === previous.value)) &&
+      JSON.stringify(next.source ?? null) ===
+        JSON.stringify(priorSource ?? null)
+    )
+      return previous
     const conflict = next.value !== previous.value && next.value !== priorValue
     const history = [...(previous.competingEvidenceHistory ?? [])]
     if (
@@ -103,10 +119,14 @@ export function reconcileExtraction(
     postalCode: field(next.postalCode, previous.postalCode),
     city: field(next.city, previous.city),
     countryCode: field(next.countryCode, previous.countryCode),
-    vatId: field(
-      next.vatId ?? { status: 'missing' },
-      previous.vatId ?? { status: 'missing' },
-    ),
+    ...(next.vatId || previous.vatId
+      ? {
+          vatId: field(
+            next.vatId ?? { status: 'missing' },
+            previous.vatId ?? { status: 'missing' },
+          ),
+        }
+      : {}),
   })
 
   // Source identity and tombstones retain user deletions while allowing genuinely
@@ -220,8 +240,19 @@ export function reconcileExtraction(
       taxAmountMinor: field(match.taxAmountMinor, vat.taxAmountMinor, true),
     }),
   )
+  const {
+    sourcePdfIdentity: _sourceIdentity,
+    zeroVatReviewBinding: _zeroReview,
+    ...prior
+  } = current
   const result: InvoiceDraft = {
-    ...current,
+    ...prior,
+    ...(extracted.sourcePdfIdentity
+      ? { sourcePdfIdentity: extracted.sourcePdfIdentity }
+      : {}),
+    ...(samePdf && current.zeroVatReviewBinding
+      ? { zeroVatReviewBinding: current.zeroVatReviewBinding }
+      : {}),
     ...(extracted.documentIdentity
       ? { documentIdentity: extracted.documentIdentity }
       : {}),
@@ -263,13 +294,31 @@ export function reconcileExtraction(
       ),
       reference: field(extracted.payment.reference, current.payment.reference),
       terms: field(extracted.payment.terms, current.payment.terms),
-      ...(current.payment.printedPayable
+      ...(samePdf && current.payment.printedPayable
         ? { printedPayable: current.payment.printedPayable }
+        : {}),
+      ...(samePdf && current.payment.reviewBinding
+        ? { reviewBinding: current.payment.reviewBinding }
+        : {}),
+      ...(extracted.payment.latestPayableObservations
+        ? {
+            latestPayableObservations:
+              extracted.payment.latestPayableObservations,
+          }
+        : {}),
+      ...(extracted.payment.payableObservations ||
+      (samePdf && current.payment.payableObservations)
+        ? {
+            payableObservations: mergePayableObservations(
+              samePdf ? (current.payment.payableObservations ?? []) : [],
+              extracted.payment.payableObservations ?? [],
+            ),
+          }
         : {}),
       ...(current.payment.derivedDueDate
         ? { derivedDueDate: current.payment.derivedDueDate }
         : {}),
     },
   }
-  return clearExportReviews(refreshPaymentConditions(result, current))
+  return invalidateExportReviews(refreshPaymentConditions(result, current))
 }

@@ -42,7 +42,7 @@ import {
 } from '@stafyniaksacha/facturx/models'
 import { check, extract, generate, invoiceToXml, xmlToInvoice } from '@stafyniaksacha/facturx'
 import { PDFDocument } from 'pdf-lib'
-import { parseVerifiedInvoice, paymentDeadlineRequired } from '@app/invoice-core'
+import { assertSourcePdfIdentity, parseVerifiedInvoice, paymentDeadlineRequired } from '@app/invoice-core'
 import type { VatCategory, VerifiedInvoice } from '@app/invoice-core'
 
 const EN16931_GUIDELINE = 'urn:cen.eu:en16931:2017'
@@ -249,6 +249,8 @@ export async function generateZugferdPdf(
   invoice: VerifiedInvoice,
 ) {
   invoice = parseVerifiedInvoice(invoice)
+  const sourcePdf = Uint8Array.from(pdf)
+  await assertSourcePdfIdentity(sourcePdf, invoice)
   // CEN artefacts >= 1.3.16 omit BR-CO-25; the published EN text and
   // recipient profiles still require it. Check generated invoice semantics.
   if (paymentDeadlineRequired(invoice.grossTotalMinor, invoice.payment.dueDate, invoice.payment.terms))
@@ -256,7 +258,7 @@ export async function generateZugferdPdf(
   const xml = (await invoiceToXml(toFacturxInvoice(invoice))).toString()
   const validation = await validateZugferdXml(xml)
   if (!validation.valid) throw new ZugferdValidationError(validation.errors)
-  const source = await PDFDocument.load(Buffer.from(pdf))
+  const source = await PDFDocument.load(Buffer.from(sourcePdf))
   // facturx 0.6.x rejects valid source PDFs that already have a trailer ID.
   delete source.context.trailerInfo.ID
   return generate({

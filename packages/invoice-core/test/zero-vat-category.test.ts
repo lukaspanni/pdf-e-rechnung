@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   confirmPaymentReview,
   confirmZeroVatReview,
+  editDraftField,
   invoiceSchema,
   validateInvoiceDraft,
   verifyInvoiceDraft,
@@ -14,7 +15,7 @@ function verifyAfterPayment(draft: InvoiceDraft, payable = 10000) {
     ...draft,
     payment: {
       ...draft.payment,
-      printedPayable: { value: payable, status: 'user-edited' as const },
+      printedPayable: editDraftField({ status: 'missing' }, payable),
     },
   }
   return verifyInvoiceDraft(confirmPaymentReview(withAmount))

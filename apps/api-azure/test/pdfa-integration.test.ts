@@ -1,6 +1,7 @@
 import { PDFDocument, StandardFonts } from 'pdf-lib'
 import { describe, expect, it } from 'vitest'
 import { generateEInvoice } from '@app/einvoice-service'
+import { reviewSyntheticPdf } from '../../../packages/invoice-core/test/reviewed-payload-fixture'
 import { reviewedProfileInvoice } from '../../../packages/invoice-core/test/reviewed-profile-fixture'
 import { validatePdfa } from '../src/pdfa-validator'
 
@@ -14,8 +15,9 @@ describe.skipIf(!configured)('final PDF/A-3b validation with veraPDF', () => {
   it('accepts a compliant synthetic final PDF', async () => {
     const source = await PDFDocument.create()
     source.addPage()
+    const pdf = await source.save()
     const result = await generateEInvoice(
-      { pdf: await source.save(), invoice: reviewedProfileInvoice() },
+      { pdf, invoice: await reviewSyntheticPdf(reviewedProfileInvoice(), pdf) },
       logger,
       undefined,
       validatePdfa,
@@ -27,11 +29,12 @@ describe.skipIf(!configured)('final PDF/A-3b validation with veraPDF', () => {
     const source = await PDFDocument.create()
     const font = await source.embedFont(StandardFonts.Helvetica)
     source.addPage().drawText('Synthetic control', { font })
+    const pdf = await source.save()
     await expect(
       generateEInvoice(
         {
-          pdf: await source.save(),
-          invoice: reviewedProfileInvoice(),
+          pdf,
+          invoice: await reviewSyntheticPdf(reviewedProfileInvoice(), pdf),
         },
         logger,
         undefined,

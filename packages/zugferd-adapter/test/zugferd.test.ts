@@ -4,6 +4,7 @@ import {
   confirmDraftField,
   confirmPaymentReview,
   confirmZeroVatReview,
+  editDraftField,
   parseInvoice,
   verifyInvoiceDraft,
 } from '@app/invoice-core'
@@ -24,6 +25,12 @@ import {
 
 describe('ZUGFeRD adapter', () => {
   const verifiedInvoice = reviewedSyntheticPayload(mockInvoice, 35700)
+
+  it('rejects different PDF bytes at the direct generation boundary', async () => {
+    const pdf = new Uint8Array(await readFile(new URL('../../../test-data/sample-invoice.pdf', import.meta.url)))
+    pdf[pdf.length - 1] = (pdf[pdf.length - 1]! + 1) % 256
+    await expect(generateZugferdPdf(pdf, verifiedInvoice)).rejects.toThrow(/Quelldatei/)
+  })
 
   it('retains reviewed text and due date in the embedded XML without applying a discount', async () => {
     const terms = 'innerhalb 10 Tagen 2 % Skonto & Rabatt\n30 Tage netto'
@@ -186,7 +193,7 @@ describe('ZUGFeRD adapter', () => {
     draft.netTotalMinor = { value: 3, status: 'user-confirmed' }
     draft.taxTotalMinor = { value: 0, status: 'user-confirmed' }
     draft.grossTotalMinor = { value: 3, status: 'user-confirmed' }
-    draft.payment.printedPayable = { value: 3, status: 'user-edited' }
+    draft.payment.printedPayable = editDraftField({ status: 'missing' }, 3)
     draft.zeroVatCategory = { value: 'Z', status: 'user-edited' }
     draft = confirmPaymentReview(draft)
     draft = confirmZeroVatReview(draft)

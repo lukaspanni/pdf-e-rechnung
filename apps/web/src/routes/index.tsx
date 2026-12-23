@@ -4,7 +4,6 @@ import { createFileRoute } from '@tanstack/react-router'
 import { runInvoiceExtraction } from '@app/invoice-extraction'
 import {
   applySellerProfile,
-  clearExportReviews,
   effectiveInvoiceLines,
   invalidateExportReviews,
   verifyInvoiceDraft,
@@ -126,7 +125,6 @@ export function Home({
     const generation = ++extractionGeneration.current
     const isCurrent = () => generation === extractionGeneration.current
     exportGeneration.current += 1
-    setDraft((current) => (current ? clearExportReviews(current) : current))
     setExtracting(true)
     setExtractionError(false)
     void (async () => {
@@ -158,7 +156,6 @@ export function Home({
       }
     })().finally(() => {
       if (isCurrent()) {
-        setDraft((current) => (current ? clearExportReviews(current) : current))
         setExtracting(false)
       }
     })
@@ -348,9 +345,6 @@ export function Home({
                     disabled={extracting}
                     onClick={() => {
                       exportGeneration.current += 1
-                      setDraft((current) =>
-                        current ? clearExportReviews(current) : current,
-                      )
                       extractionGeneration.current += 1
                       setExtracting(true)
                       setExtractionRun((run) => run + 1)
@@ -425,8 +419,8 @@ export function Home({
                   >
                     <ResizablePanel
                       id="pdf-panel"
-                      minSize={narrowWorkspace ? 35 : 45}
-                      maxSize={narrowWorkspace ? 65 : 68}
+                      minSize={narrowWorkspace ? 35 : '45%'}
+                      maxSize={narrowWorkspace ? 65 : '68%'}
                       className="min-h-0 min-w-0"
                     >
                       <div className="h-full min-w-0 overflow-hidden bg-stone-200">
@@ -442,8 +436,8 @@ export function Home({
                     <ResizableHandle withHandle />
                     <ResizablePanel
                       id="invoice-panel"
-                      minSize={narrowWorkspace ? 35 : 32}
-                      maxSize={narrowWorkspace ? 65 : 42}
+                      minSize={narrowWorkspace ? 35 : '32%'}
+                      maxSize={narrowWorkspace ? 65 : '42%'}
                       className="min-h-0 min-w-0"
                     >
                       <div className="h-full min-w-0 overflow-hidden">

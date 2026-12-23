@@ -343,7 +343,7 @@ describe('Home', () => {
     ).not.toBeInTheDocument()
     await user.click(
       screen.getByRole('button', {
-        name: 'Aktuellen Wert trotz PDF bestätigen',
+        name: 'Aktuellen Wert trotz PDF bestätigen: IBAN',
       }),
     )
     expect(screen.queryByText(/Neue PDF-Angabe:/)).not.toBeInTheDocument()

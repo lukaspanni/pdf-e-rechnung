@@ -42,6 +42,9 @@ export function InvoiceReview({
   onGenerate?: (() => void) | undefined
 }) {
   const reviewTarget = (path: string) => {
+    if (path === 'global') return 'Allgemeine Prüfung'
+    if (path.startsWith('duplicatePageProposals.'))
+      return 'Mögliche Seitenkopie'
     const parts = path.split('.')
     const lineIndex = parts[0] === 'lines' ? Number(parts[1]) + 1 : undefined
     const segment = parts.at(-1) ?? path
@@ -57,6 +60,7 @@ export function InvoiceReview({
       countryCode: 'Land',
       vatId: 'USt-IdNr.',
       quantity: 'Menge',
+      unitCode: 'Einheit',
       description: 'Bezeichnung',
       unitPriceMinor: 'Einzelpreis',
       priceBasisQuantity: 'Preiseinheit',
@@ -106,22 +110,39 @@ export function InvoiceReview({
     focusReview(reviewQueue[index]!.path)
   }
   const focusReview = (path: string) => {
+    const duplicate = /^duplicatePageProposals\.(\d+)$/.exec(path)
+    if (duplicate) {
+      const proposal = draft.duplicatePageProposals?.[Number(duplicate[1])]
+      if (proposal)
+        document
+          .getElementById(
+            `invoice-copy-${proposal.originalPage}-${proposal.copyPage}-collapse`,
+          )
+          ?.focus()
+      return
+    }
     const id =
-      path === 'lines'
-        ? 'invoice-line-add'
-        : path === 'vatBreakdown'
-          ? 'invoice-vat-add'
-          : /^vatBreakdown\.\d+$/.test(path)
-            ? fieldId(`${path}.rateBasisPoints`)
-            : /^lines\.\d+$/.test(path)
-              ? fieldId(`${path}.description`)
-              : path === 'payment'
-                ? fieldId('payment.iban')
-                : fieldId(path)
+      path === 'global'
+        ? 'invoice-review-global'
+        : path === 'lines'
+          ? 'invoice-line-add'
+          : path === 'vatBreakdown'
+            ? 'invoice-vat-add'
+            : /^vatBreakdown\.\d+$/.test(path)
+              ? fieldId(`${path}.rateBasisPoints`)
+              : /^lines\.\d+$/.test(path)
+                ? fieldId(`${path}.description`)
+                : path === 'payment'
+                  ? fieldId('payment.iban')
+                  : fieldId(path)
     document.getElementById(id)?.focus()
   }
   return (
-    <div className="sticky top-0 z-20 border-b border-stone-300 bg-stone-50">
+    <div
+      id="invoice-review-global"
+      tabIndex={-1}
+      className="sticky top-0 z-20 border-b border-stone-300 bg-stone-50"
+    >
       <div className="px-4 py-3">
         <p className="text-sm font-semibold">Rechnungsdaten</p>
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -221,7 +242,11 @@ export function InvoiceReview({
                       <span
                         className={`ml-2 ${completed ? '' : issue.severity === 'error' ? 'text-red-700' : 'text-stone-500'}`}
                       >
-                        {issue.severity === 'error' ? issue.message : 'Prüfen'}
+                        {completed
+                          ? 'Erledigt'
+                          : issue.severity === 'error'
+                            ? issue.message
+                            : 'Prüfen'}
                       </span>
                     </span>
                   </button>

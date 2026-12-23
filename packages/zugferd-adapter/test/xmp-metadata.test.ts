@@ -4,7 +4,7 @@ import { mockInvoice } from '@app/invoice-core/mock-invoice'
 import { extract, generate } from '@stafyniaksacha/facturx'
 import { PDFDocument, PDFName, PDFNumber, PDFRawStream } from 'pdf-lib'
 import { describe, expect, it } from 'vitest'
-import { reviewedSyntheticPayload } from '../../invoice-core/test/reviewed-payload-fixture'
+import { reviewSyntheticPdf, reviewedSyntheticPayload } from '../../invoice-core/test/reviewed-payload-fixture'
 import {
   createZugferdXml,
   extractZugferdXml,
@@ -94,7 +94,8 @@ describe('synthetic XMP metadata', () => {
     )
     const source = await PDFDocument.create()
     source.addPage()
-    const bytes = await generateZugferdPdf(await source.save(), invoice)
+    const sourceBytes = await source.save()
+    const bytes = await generateZugferdPdf(sourceBytes, await reviewSyntheticPdf(invoice, sourceBytes))
     const pdf = await PDFDocument.load(bytes, { updateMetadata: false })
     const stream = pdf.catalog.lookup(PDFName.of('Metadata'), PDFRawStream)
     const packet = new TextDecoder('utf-8', { fatal: true }).decode(

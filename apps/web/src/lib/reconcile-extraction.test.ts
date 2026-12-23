@@ -96,7 +96,7 @@ describe('reconcileExtraction', () => {
       width = 25,
     ) => ({ id, text, boundingBox: { x, y, width, height: 10 } })
     const doc = (includeCode: boolean) => ({
-      sourcePdf: new Uint8Array([3, 4, 5]),
+      sourcePdf: new Uint8Array([37, 80, 68, 70, 45, 3, 4, 5]),
       pages: [
         {
           number: 1,
@@ -148,6 +148,7 @@ describe('reconcileExtraction', () => {
       'DE89370400440532013000',
     )
     const extracted = createInvoiceDraft()
+    current.documentIdentity = extracted.documentIdentity = 'synthetic'
     extracted.seller.name = { value: 'Synthetic seller', status: 'extracted' }
     extracted.payment.iban = {
       value: 'DE00123456789012345678',
@@ -268,8 +269,7 @@ describe('reconcileExtraction', () => {
     )
     delete current.documentIdentity
     const unscoped = reconcileExtraction(extracted, current)
-    expect(unscoped.lines).toHaveLength(2)
-    expect(unscoped.lines[1]?.reconciliationRequired).toBe(true)
+    expect(unscoped.lines).toEqual(extracted.lines)
   })
 
   it('retains multiple competing PDF values until the reviewer explicitly resolves them', () => {
@@ -284,6 +284,7 @@ describe('reconcileExtraction', () => {
       status: 'uncertain',
     }
     const second = createInvoiceDraft()
+    current.documentIdentity = first.documentIdentity = second.documentIdentity = 'synthetic'
     second.payment.iban = {
       value: 'DE99123456789012345678',
       status: 'extracted',

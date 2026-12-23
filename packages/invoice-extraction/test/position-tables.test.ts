@@ -366,7 +366,7 @@ describe('six-column positions', () => {
 
   it('reconciles an edited occurrence by anchors rather than array index', async () => {
     const make = (firstY: number, secondY: number) => ({
-      sourcePdf: new Uint8Array([1, 2, 3]),
+      sourcePdf: new Uint8Array([37, 80, 68, 70, 45, 1, 2, 3]),
       pages: [
         {
           number: 1,
@@ -398,14 +398,11 @@ describe('six-column positions', () => {
     const uncertain = await runInvoiceExtraction(make(670, 610), {
       existingDraft: unscoped,
     })
-    expect(uncertain.draft!.lines).toHaveLength(3)
+    expect(uncertain.draft!.lines).toHaveLength(2)
     expect(uncertain.draft!.lines[0]!.description.value).toBe(
       'Invented component wrapped detail',
     )
-    expect(uncertain.draft!.lines[2]).toMatchObject({
-      reconciliationRequired: true,
-      description: { value: 'Reviewer choice' },
-    })
+    expect(uncertain.draft!.lines.some((line) => line.description.value === 'Reviewer choice')).toBe(false)
   })
 
   it.each([false, true])(
@@ -417,7 +414,7 @@ describe('six-column positions', () => {
             entry.id === `p${suffix}${id}` ? { ...entry, text: pos } : entry,
           )
         return {
-          sourcePdf: new Uint8Array([5, 6, 7]),
+          sourcePdf: new Uint8Array([37, 80, 68, 70, 45, 5, 6, 7]),
           pages: [
             {
               number: 1,

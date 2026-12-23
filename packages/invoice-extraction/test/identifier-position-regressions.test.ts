@@ -186,7 +186,7 @@ describe('identifier evidence', () => {
 
   it('prefills labelled BICs and multiple account candidates without asserting ownership', async () => {
     const input = {
-      sourcePdf: new Uint8Array([5, 6]),
+      sourcePdf: new Uint8Array([37, 80, 68, 70, 45, 5, 6]),
       pages: [
         {
           number: 1,

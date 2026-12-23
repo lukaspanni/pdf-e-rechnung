@@ -1,4 +1,32 @@
-import type { FieldSource, Invoice, InvoiceDraft } from './index'
+import { unconditionalPaymentAmounts } from './payable-observations'
+import type {
+  FieldSource,
+  Invoice,
+  InvoiceDraft,
+  PayableSourceObservation,
+} from './index'
+
+export { unconditionalPaymentAmounts } from './payable-observations'
+
+/** Preserve historical observations and duplicate occurrences without multiplying retries. */
+export function mergePayableObservations(
+  previous: Array<PayableSourceObservation>,
+  latest: Array<PayableSourceObservation>,
+): Array<PayableSourceObservation> {
+  const result = [...previous]
+  const seen = new Map<string, number>()
+  for (const item of latest) {
+    const key = JSON.stringify(item)
+    const occurrence = (seen.get(key) ?? 0) + 1
+    seen.set(key, occurrence)
+    if (
+      result.filter((other) => JSON.stringify(other) === key).length <
+      occurrence
+    )
+      result.push(item)
+  }
+  return result
+}
 
 /** Review bindings are change detectors, not proof of PDF agreement or authenticity. */
 export function paymentReviewBinding(draft: InvoiceDraft): string {
@@ -32,7 +60,7 @@ export function zeroVatReviewBinding(draft: InvoiceDraft): string {
     draft.zeroVatReasonCategory,
     draft.lines,
     draft.vatBreakdown,
-    draft.duplicatePageProposals,
+    draft.duplicatePageProposals ?? [],
   ])
 }
 
@@ -74,6 +102,7 @@ export function invalidateExportReviews(draft: InvoiceDraft): InvoiceDraft {
 export function paymentEvidence(draft: InvoiceDraft): {
   texts: Array<string>
   amounts: Array<number>
+  observations: NonNullable<InvoiceDraft['payment']['payableObservations']>
 } {
   const terms = draft.payment.terms
   const field = draft.payment.conditions?.netPayableAmountMinor
@@ -119,7 +148,47 @@ export function paymentEvidence(draft: InvoiceDraft): {
     (value): value is number =>
       typeof value === 'number' && Number.isSafeInteger(value) && value >= 0,
   )
-  return { texts: [...new Set(texts)], amounts: [...new Set(amounts)] }
+  return {
+    texts: [...new Set(texts)],
+    amounts: [...new Set(amounts)],
+    observations: draft.payment.payableObservations ?? [],
+  }
+}
+
+/** One predicate shared by draft verification and its actionable checklist. */
+export function draftPaymentReviewIssue(
+  draft: InvoiceDraft,
+): string | undefined {
+  const field = draft.payment.printedPayable
+  const payable = field?.value
+  if (
+    !field ||
+    payable === undefined ||
+    !Number.isSafeInteger(payable) ||
+    payable < 0 ||
+    field.extractionMethod !== 'user' ||
+    !['user-edited', 'user-confirmed'].includes(field.status)
+  )
+    return 'Unbedingten Zahlbetrag selbst aus der PDF eingeben.'
+  if (draft.grossTotalMinor.value !== payable)
+    return 'Zahlbetrag weicht von der Bruttosumme ab; Anzahlungen und Rundungen werden nicht unterstützt.'
+  const evidence = paymentEvidence(draft)
+  if (evidence.observations.some((item) => item.ambiguous))
+    return 'Mehrdeutige Zuordnung eines Zahlbetrags in der PDF; Export nicht unterstützt.'
+  if (
+    [
+      ...evidence.amounts,
+      ...evidence.observations.map((item) => item.amountMinor),
+      ...evidence.texts.flatMap(unconditionalPaymentAmounts),
+    ].some((amount) => amount !== payable)
+  )
+    return 'Zahlungsdaten enthalten einen widersprechenden unbedingten Zahlbetrag. Rechnung und Zahlungsdaten prüfen; Export nicht unterstützt.'
+  if (
+    !draft.payment.reviewBinding ||
+    draft.payment.reviewBinding !== paymentReviewBinding(draft)
+  )
+    return 'Bruttosumme, Währung, unbedingten Zahlbetrag und Zahlungsdaten mit der aktuellen PDF vergleichen und bestätigen.'
+  return undefined
 }
 
 export function clearExportReviews(draft: InvoiceDraft): InvoiceDraft {
@@ -132,35 +201,8 @@ export function clearExportReviews(draft: InvoiceDraft): InvoiceDraft {
 export function invoiceReviewBinding(
   invoice: Invoice,
   evidence = invoice.review?.payment.evidence,
+  sourceIdentity = invoice.review?.sourcePdfIdentity,
 ): string {
   const { review: _review, ...body } = invoice
-  return JSON.stringify([body, evidence])
-}
-
-/** Only explicit unconditional labels count; conditional Skonto remains conditional. */
-export function unconditionalPaymentAmounts(text: string): Array<number> {
-  const amounts: Array<number> = []
-  const label =
-    /(?:zahlbetrag\s+ohne\s+skonto|(?:voller|unverminderter)\s+zahlbetrag|zahlbetrag|restbetrag|offener\s+betrag|noch\s+zu\s+zahlen)\s*[:=]?\s*(\d{1,3}(?:[. ]\d{3})*|\d+)[,.](\d{2})(?!\d)/gi
-  for (const match of text.matchAll(label)) {
-    const before =
-      text
-        .slice(0, match.index)
-        .split(/\n|;|\b(?:ansonsten|andernfalls|otherwise)\b/i)
-        .at(-1) ?? ''
-    const after =
-      text
-        .slice(match.index + match[0].length)
-        .split(/\n|;|\b(?:ansonsten|andernfalls|otherwise)\b/i)[0] ?? ''
-    const heading = match[0]
-    if (
-      !/ohne\s+skonto|(?:voller|unverminderter)\s+zahlbetrag/i.test(heading) &&
-      (/skonto|(?:reduzierter|ermäßigter)\s*$/i.test(before) ||
-        /\b(?:bei|mit|nach|abzüglich)\b[^;\n]*\bskonto\b/i.test(after))
-    )
-      continue
-    const minor = Number(`${(match[1] ?? '').replace(/[. ]/g, '')}${match[2]}`)
-    if (Number.isSafeInteger(minor)) amounts.push(minor)
-  }
-  return amounts
+  return JSON.stringify([body, evidence, sourceIdentity])
 }

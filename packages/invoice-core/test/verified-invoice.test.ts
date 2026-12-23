@@ -4,6 +4,7 @@ import {
   confirmPaymentReview,
   confirmRetainedVatCopy,
   createInvoiceDraft,
+  editDraftField,
   parseVerifiedInvoice,
   refreshPaymentConditions,
   retainedVatCopyConflict,
@@ -12,7 +13,10 @@ import {
   verifyInvoiceDraft,
 } from '../src/index'
 import { mockInvoice } from '../src/mock-invoice'
-import { reviewedSyntheticPayload } from './reviewed-payload-fixture'
+import {
+  SAMPLE_PDF_IDENTITY,
+  reviewedSyntheticPayload,
+} from './reviewed-payload-fixture'
 import { reviewedProfileDraft } from './reviewed-profile-fixture'
 import type { InvoiceDraft } from '../src/index'
 
@@ -21,7 +25,7 @@ const withPaymentReview = (draft: InvoiceDraft, payable = 35700) =>
     ...draft,
     payment: {
       ...draft.payment,
-      printedPayable: { value: payable, status: 'user-edited' },
+      printedPayable: editDraftField({ status: 'missing' }, payable),
     },
   })
 
@@ -126,6 +130,8 @@ describe('verifyInvoiceDraft', () => {
   })
   it('creates a verified invoice only from reviewer-resolved values', () => {
     const draft = createInvoiceDraft()
+    draft.documentIdentity = SAMPLE_PDF_IDENTITY
+    draft.sourcePdfIdentity = SAMPLE_PDF_IDENTITY
     const set = <T>(value: T) => ({ value, status: 'user-confirmed' as const })
     draft.number = set(mockInvoice.number)
     draft.issueDate = set(mockInvoice.issueDate)
@@ -190,7 +196,13 @@ describe('verifyInvoiceDraft', () => {
         confidence: 'low',
         status: 'uncertain',
       }
-      expect(() => verifyInvoiceDraft(draft)).toThrow()
+      expect(() => verifyInvoiceDraft(withPaymentReview(draft))).toThrow(
+        expect.objectContaining({
+          issues: expect.arrayContaining([
+            expect.objectContaining({ path: [role, 'countryCode'] }),
+          ]),
+        }),
+      )
       draft[role].countryCode = confirmDraftField(draft[role].countryCode)
       expect(verifyInvoiceDraft(withPaymentReview(draft))).toEqual(
         expect.objectContaining(mockInvoice),
@@ -242,7 +254,20 @@ describe('verifyInvoiceDraft', () => {
     draft = setDuplicatePageDecision(draft, 1, 2, 'kept')
     expect(() => verifyInvoiceDraft(draft)).toThrow(/zugeordnete Positionen/)
     delete draft.lines[2]!.reconciliationRequired
-    expect(() => verifyInvoiceDraft(draft)).toThrow()
+    expect(() => verifyInvoiceDraft(withPaymentReview(draft))).toThrow(
+      expect.objectContaining({
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            path: ['netTotalMinor'],
+            message: 'muss der Summe der Nettopositionen entsprechen',
+          }),
+          expect.objectContaining({
+            path: ['vatBreakdown', 0],
+            message: 'Nettobetrag muss den Positionen entsprechen',
+          }),
+        ]),
+      }),
+    )
     draft.netTotalMinor.value = mockInvoice.netTotalMinor * 2
     draft.taxTotalMinor.value = mockInvoice.taxTotalMinor * 2
     draft.grossTotalMinor.value = mockInvoice.grossTotalMinor * 2

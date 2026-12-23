@@ -126,13 +126,26 @@ export function InvoicePayment({
           Skontobeträge sind bedingt. Anzahlungen und Rundungsabweichungen
           werden nicht unterstützt.
         </p>
+        {Boolean(draft.payment.payableObservations?.length) && (
+          <ul className="mt-2 text-xs text-stone-700">
+            {draft.payment.payableObservations?.map((observation, index) => (
+              <li key={index}>
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => selectField('payment.printedPayable', { value: observation.amountMinor, status: 'extracted', source: observation.source })}
+                >Seite {observation.source.page}: {observation.source.sourceText}</button>
+              </li>
+            ))}
+          </ul>
+        )}
         <Button
           id="invoice-payment-review-confirm"
           name="invoice-payment-review-confirm"
           type="button"
           size="sm"
           variant="outline"
-          className="mt-2"
+          className="mt-2 h-auto max-w-full whitespace-normal py-1 text-left"
           disabled={draft.payment.printedPayable?.value === undefined}
           onClick={() => applyUpdate(confirmPaymentReview)}
         >

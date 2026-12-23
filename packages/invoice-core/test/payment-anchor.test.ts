@@ -196,7 +196,7 @@ describe('payment anchor review', () => {
     }
     expect(() => verifyInvoiceDraft(draft)).toThrow(/Datum des Beginns/)
     draft.payment.conditions!.net = { ...net, status: 'user-confirmed' }
-    draft.payment.printedPayable = { value: 35700, status: 'user-edited' }
+    draft.payment.printedPayable = editDraftField({ status: 'missing' }, 35700)
     draft = confirmPaymentReview(draft)
     expect(() => verifyInvoiceDraft(draft)).not.toThrow()
   })

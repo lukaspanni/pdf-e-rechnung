@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PDFDocument, StandardFonts } from 'pdf-lib'
 import { describe, expect, it } from 'vitest'
+import { reviewSyntheticPdf } from '../../../packages/invoice-core/test/reviewed-payload-fixture'
 import { reviewedProfileInvoice } from '../../../packages/invoice-core/test/reviewed-profile-fixture'
 
 const entry = fileURLToPath(
@@ -77,7 +78,10 @@ describe('desktop private pipe protocol', () => {
     const source = await PDFDocument.create()
     source.addPage()
     const pdf = await source.save()
-    const input = request(JSON.stringify(reviewedProfileInvoice()), pdf)
+    const input = request(
+      JSON.stringify(await reviewSyntheticPdf(reviewedProfileInvoice(), pdf)),
+      pdf,
+    )
     const responses = await Promise.all([runSidecar(input), runSidecar(input)])
     for (const response of responses) {
       if (
@@ -99,9 +103,10 @@ describe('desktop private pipe protocol', () => {
   it('fails closed when the validator is unavailable', async () => {
     const source = await PDFDocument.create()
     source.addPage()
+    const pdf = await source.save()
     const input = request(
-      JSON.stringify(reviewedProfileInvoice()),
-      await source.save(),
+      JSON.stringify(await reviewSyntheticPdf(reviewedProfileInvoice(), pdf)),
+      pdf,
     )
     const response = await runSidecar(input, undefined, true)
     expect(response.readUInt16BE()).toBe(503)
@@ -119,9 +124,10 @@ describe('desktop private pipe protocol', () => {
       const source = await PDFDocument.create()
       const font = await source.embedFont(StandardFonts.Helvetica)
       source.addPage().drawText('Synthetic control', { font })
+      const pdf = await source.save()
       const input = request(
-        JSON.stringify(reviewedProfileInvoice()),
-        await source.save(),
+        JSON.stringify(await reviewSyntheticPdf(reviewedProfileInvoice(), pdf)),
+        pdf,
       )
       const response = await runSidecar(input)
       expect(response.readUInt16BE()).toBe(422)
@@ -137,9 +143,10 @@ describe('desktop private pipe protocol', () => {
     try {
       const source = await PDFDocument.create()
       source.addPage()
+      const pdf = await source.save()
       const input = request(
-        JSON.stringify(reviewedProfileInvoice()),
-        await source.save(),
+        JSON.stringify(await reviewSyntheticPdf(reviewedProfileInvoice(), pdf)),
+        pdf,
       )
       const response = await runSidecar(input, directory)
       expect(response.readUInt16BE()).toBe(500)

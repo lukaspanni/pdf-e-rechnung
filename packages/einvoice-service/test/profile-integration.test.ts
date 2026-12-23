@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { describe, expect, it, vi } from 'vitest'
 import { extractZugferdXml, validateZugferdXml } from '@app/zugferd-adapter'
-import { reviewedSyntheticPayload } from '../../invoice-core/test/reviewed-payload-fixture'
+import { reviewSyntheticPdf, reviewedSyntheticPayload } from '../../invoice-core/test/reviewed-payload-fixture'
 import { reviewedProfileInvoice } from '../../invoice-core/test/reviewed-profile-fixture'
 import { generateEInvoice } from '../src/index'
 
@@ -84,9 +84,11 @@ describe('reviewed profile at the generation boundary', () => {
       net,
       true,
     )
+    const pdf = new Uint8Array([37, 80, 68, 70, 45])
+    const reviewed = await reviewSyntheticPdf(invoice, pdf)
     await expect(
       generateEInvoice(
-        { pdf: new Uint8Array([37, 80, 68, 70, 45]), invoice },
+        { pdf, invoice: reviewed },
         { info: () => {}, error: () => {} },
       ),
     ).rejects.toMatchObject({

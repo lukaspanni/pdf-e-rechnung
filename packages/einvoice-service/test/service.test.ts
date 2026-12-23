@@ -1,4 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 import { mockInvoice } from '@app/invoice-core/mock-invoice'
 import {
   ZugferdRepresentationError,
@@ -7,7 +15,10 @@ import {
   generateZugferdPdf,
   validateZugferdXml,
 } from '@app/zugferd-adapter'
-import { reviewedSyntheticPayload } from '../../invoice-core/test/reviewed-payload-fixture'
+import {
+  reviewSyntheticPdf,
+  reviewedSyntheticPayload,
+} from '../../invoice-core/test/reviewed-payload-fixture'
 import { generateEInvoice } from '../src/index'
 import type { EInvoiceServiceError, Logger } from '../src/index'
 
@@ -26,13 +37,33 @@ describe('generateEInvoice', () => {
   const logger = { info: vi.fn(), error: vi.fn() }
   const typedLogger: Logger = logger
   const now = vi.fn(() => new Date('2026-01-01T00:00:00Z'))
-  const invoice = reviewedSyntheticPayload(mockInvoice, 35700)
   const pdf = new Uint8Array([37, 80, 68, 70, 45, 1, 2])
+  let invoice: ReturnType<typeof reviewedSyntheticPayload>
+  beforeAll(async () => {
+    invoice = await reviewSyntheticPdf(
+      reviewedSyntheticPayload(mockInvoice, 35700),
+      pdf,
+    )
+  })
   const validatePdfa = vi.fn(() =>
     Promise.resolve({ kind: 'compliant' as const }),
   )
 
   beforeEach(() => vi.clearAllMocks())
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('rejects changed PDF bytes and unavailable hashing before generation', async () => {
+    const changed = Uint8Array.from(pdf)
+    changed[changed.length - 1] = 3
+    await expect(
+      generateEInvoice({ invoice, pdf: changed }, typedLogger),
+    ).rejects.toMatchObject({ code: 'INVALID_INVOICE' })
+    vi.stubGlobal('crypto', undefined)
+    await expect(
+      generateEInvoice({ invoice, pdf }, typedLogger),
+    ).rejects.toMatchObject({ code: 'INVALID_INVOICE' })
+    expect(generateZugferdPdf).not.toHaveBeenCalled()
+  })
 
   it('generates and validates an invoice, then logs duration', async () => {
     const generated = new Uint8Array([3, 4])

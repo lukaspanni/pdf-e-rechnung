@@ -1,11 +1,15 @@
+import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
 import {
+  confirmDraftField,
   confirmPaymentReview,
   confirmZeroVatReview,
+  editDraftField,
   invalidateExportReviews,
   invoiceReviewBinding,
   parseInvoice,
   parseVerifiedInvoice,
+  sourcePdfIdentity,
   unconditionalPaymentAmounts,
   validateInvoiceDraft,
   verifyInvoiceDraft,
@@ -13,6 +17,7 @@ import {
 import { parseGenerateEInvoiceRequest } from '../../api-contract/src/index'
 import {
   createZugferdXml,
+  extractZugferdXml,
   generateZugferdPdf,
 } from '../../zugferd-adapter/src/index'
 import { reviewedProfileDraft } from './reviewed-profile-fixture'
@@ -20,7 +25,7 @@ import { zeroVatDraft } from './zero-vat-fixture'
 import type { InvoiceDraft, VerifiedInvoice } from '../src/index'
 
 function reviewPayment(draft: InvoiceDraft, payable: number): InvoiceDraft {
-  draft.payment.printedPayable = { value: payable, status: 'user-edited' }
+  draft.payment.printedPayable = editDraftField({ status: 'missing' }, payable)
   return confirmPaymentReview(draft)
 }
 
@@ -28,14 +33,29 @@ describe('export review boundaries', () => {
   it('requires separately entered and confirmed payment, including zero', () => {
     let draft = reviewedProfileDraft()
     expect(() => verifyInvoiceDraft(draft)).toThrow(/Zahlbetrag/)
-    draft.payment.printedPayable = { value: 35700, status: 'user-edited' }
+    draft.payment.printedPayable = editDraftField({ status: 'missing' }, 35700)
     expect(() => verifyInvoiceDraft(draft)).toThrow(/vergleichen/)
     draft = confirmPaymentReview(draft)
     expect(verifyInvoiceDraft(draft).review?.payment.payableMinor).toBe(35700)
-    draft.payment.printedPayable = { value: 0, status: 'user-edited' }
+    draft.payment.printedPayable = editDraftField({ status: 'missing' }, 0)
     expect(() => verifyInvoiceDraft(confirmPaymentReview(draft))).toThrow(
       /weicht/,
     )
+  })
+
+  it('does not accept an extracted or merely confirmed amount as manual entry', () => {
+    let draft = reviewedProfileDraft()
+    draft.payment.printedPayable = confirmDraftField({
+      value: 35700,
+      status: 'extracted',
+    })
+    draft = confirmPaymentReview(draft)
+    expect(() => verifyInvoiceDraft(draft)).toThrow(/selbst.*eingeben/)
+    draft.payment.printedPayable = editDraftField(
+      draft.payment.printedPayable!,
+      35700,
+    )
+    expect(() => verifyInvoiceDraft(confirmPaymentReview(draft))).not.toThrow()
   })
 
   it('permits a genuinely zero invoice only after separate review', () => {
@@ -124,6 +144,18 @@ describe('export review boundaries', () => {
     ).toEqual([35700])
   })
 
+  it('parses currency prefixes and independently labelled unconditional amounts', () => {
+    expect(unconditionalPaymentAmounts('Restbetrag: EUR 69,00')).toEqual([6900])
+    expect(unconditionalPaymentAmounts('Zahlbetrag: € 1.234,56')).toEqual([
+      123456,
+    ])
+    expect(
+      unconditionalPaymentAmounts(
+        'Bei 2 % Skonto Zahlbetrag: EUR 349,86; ansonsten Zahlbetrag: EUR 357,00',
+      ),
+    ).toEqual([35700])
+  })
+
   it('blocks contradictory text even when optional parsed conditions are omitted', () => {
     let draft = reviewedProfileDraft()
     draft.payment.terms = {
@@ -162,10 +194,15 @@ describe('export review boundaries', () => {
       },
     })
     const evidence = { texts: [], amounts: [] }
-    const binding = invoiceReviewBinding(body, evidence)
+    const binding = invoiceReviewBinding(
+      body,
+      evidence,
+      original.review!.sourcePdfIdentity,
+    )
     const payload = {
       ...body,
       review: {
+        sourcePdfIdentity: original.review!.sourcePdfIdentity,
         payment: {
           confirmed: true,
           payableMinor: 35700,
@@ -213,9 +250,21 @@ describe('export review boundaries', () => {
   })
 
   it('rejects absent, false, stale and faked-brand metadata at transport and adapter boundaries', async () => {
+    const pdf = new Uint8Array(
+      await readFile(
+        new URL('../../../test-data/sample-invoice.pdf', import.meta.url),
+      ),
+    )
     const invoice = verifyInvoiceDraft(
       reviewPayment(reviewedProfileDraft(), 35700),
     )
+    expect(await sourcePdfIdentity(pdf)).toBe(invoice.review?.sourcePdfIdentity)
+    expect(parseGenerateEInvoiceRequest({ invoice, pdf }).invoice).toEqual(
+      invoice,
+    )
+    expect(await createZugferdXml(invoice)).toContain(invoice.number)
+    const generated = await generateZugferdPdf(pdf, invoice)
+    expect(await extractZugferdXml(generated)).toContain(invoice.number)
     const { review: _review, ...missing } = invoice
     const falsified = {
       ...invoice,
@@ -225,25 +274,29 @@ describe('export review boundaries', () => {
       },
     }
     const stale = { ...invoice, number: 'changed' }
-    for (const candidate of [missing, falsified, stale]) {
-      expect(() => parseVerifiedInvoice(candidate)).toThrow()
+    for (const { candidate, message } of [
+      { candidate: missing, message: /ausdrücklich geprüft/ },
+      { candidate: falsified, message: /Invalid input: expected true/ },
+      { candidate: stale, message: /ausdrücklich geprüft/ },
+    ]) {
+      expect(() => parseVerifiedInvoice(candidate)).toThrow(message)
       expect(() =>
         parseGenerateEInvoiceRequest({
           invoice: candidate,
-          pdf: new Uint8Array([37, 80, 68, 70, 45]),
+          pdf,
         }),
-      ).toThrow()
+      ).toThrow(message)
       await expect(
         createZugferdXml(candidate as VerifiedInvoice),
-      ).rejects.toThrow()
+      ).rejects.toThrow(message)
       await expect(
-        generateZugferdPdf(new Uint8Array(), candidate as VerifiedInvoice),
-      ).rejects.toThrow()
+        generateZugferdPdf(pdf, candidate as VerifiedInvoice),
+      ).rejects.toThrow(message)
     }
     expect(
       parseVerifiedInvoice(JSON.parse(JSON.stringify(invoice))).review,
     ).toEqual(invoice.review)
-  })
+  }, 30_000)
 
   it.each(['Z', 'E', 'AE'] as const)(
     'requires explicit current %s review',

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   confirmPaymentReview,
   confirmZeroVatReview,
+  editDraftField,
   verifyInvoiceDraft,
 } from '@app/invoice-core'
 import { zeroVatDraft } from '../../invoice-core/test/zero-vat-fixture'
@@ -29,7 +30,7 @@ describe('0% VAT XML', () => {
       }
       if (category === 'AE')
         draft.buyer.vatId = { value: 'DE123456789', status: 'user-edited' }
-      draft.payment.printedPayable = { value: 10000, status: 'user-edited' }
+      draft.payment.printedPayable = editDraftField({ status: 'missing' }, 10000)
       draft = confirmPaymentReview(draft)
       draft = confirmZeroVatReview(draft)
       const invoice = verifyInvoiceDraft(draft)

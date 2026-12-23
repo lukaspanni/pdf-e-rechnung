@@ -10,6 +10,7 @@ import {
   verifyInvoiceDraft,
 } from '../src/index'
 import { mockInvoice } from '../src/mock-invoice'
+import { SAMPLE_PDF_IDENTITY } from './reviewed-payload-fixture'
 import type { InvoiceDraft } from '../src/index'
 
 const reviewPayment = (draft: InvoiceDraft) =>
@@ -17,12 +18,14 @@ const reviewPayment = (draft: InvoiceDraft) =>
     ...draft,
     payment: {
       ...draft.payment,
-      printedPayable: { value: 35700, status: 'user-edited' },
+      printedPayable: editDraftField({ status: 'missing' }, 35700),
     },
   })
 
 function reviewedDraft() {
   const draft = createInvoiceDraft()
+  draft.documentIdentity = SAMPLE_PDF_IDENTITY
+  draft.sourcePdfIdentity = SAMPLE_PDF_IDENTITY
   const reviewed = <T>(value: T) => ({
     value,
     status: 'user-confirmed' as const,
@@ -84,13 +87,27 @@ describe('optional export fields', () => {
     (status) => {
       for (const name of ['bic', 'reference', 'terms', 'dueDate'] as const) {
         const draft = reviewedDraft()
+        expect(() => verifyInvoiceDraft(reviewPayment(draft))).not.toThrow()
         const field = {
-          value: name === 'dueDate' ? '2026-04-03' : 'SYNTHETIC',
+          value:
+            name === 'dueDate'
+              ? '2026-04-03'
+              : name === 'bic'
+                ? 'COBADEFFXXX'
+                : 'SYNTHETIC',
           status,
         }
         if (name === 'dueDate') draft.dueDate = field
         else draft.payment[name] = field
-        expect(() => verifyInvoiceDraft(draft)).toThrow()
+        expect(() => verifyInvoiceDraft(reviewPayment(draft))).toThrow(
+          'Eine optionale Angabe muss vor dem Export geprüft werden.',
+        )
+        if (name === 'dueDate') draft.dueDate = confirmDraftField(draft.dueDate)
+        else draft.payment[name] = confirmDraftField(draft.payment[name]!)
+        const invoice = verifyInvoiceDraft(reviewPayment(draft))
+        expect(
+          name === 'dueDate' ? invoice.payment.dueDate : invoice.payment[name],
+        ).toBe(field.value)
       }
     },
   )
@@ -102,7 +119,13 @@ describe('optional export fields', () => {
       'COBADEFFXXX',
     )
     draft.payment.bic = { value: 'bad', status: 'user-edited' }
-    expect(() => verifyInvoiceDraft(draft)).toThrow()
+    expect(() => verifyInvoiceDraft(reviewPayment(draft))).toThrow(
+      expect.objectContaining({
+        issues: expect.arrayContaining([
+          expect.objectContaining({ path: ['payment', 'bic'] }),
+        ]),
+      }),
+    )
     draft.payment.bic = { value: '', status: 'user-edited' }
     expect(verifyInvoiceDraft(reviewPayment(draft)).payment.bic).toBeUndefined()
   })
@@ -139,7 +162,9 @@ describe('optional export fields', () => {
     )
     suggested.seller.vatId = confirmDraftField(suggested.seller.vatId!)
     suggested.payment.iban = confirmDraftField(suggested.payment.iban)
-    expect(() => verifyInvoiceDraft(suggested)).toThrow() // BIC is still unresolved.
+    expect(() => verifyInvoiceDraft(reviewPayment(suggested))).toThrow(
+      'Eine optionale Angabe muss vor dem Export geprüft werden.',
+    ) // BIC is still unresolved.
     suggested.payment.bic = confirmDraftField(suggested.payment.bic!)
     const invoice = verifyInvoiceDraft(reviewPayment(suggested))
     expect(invoice.seller).toEqual(mockInvoice.seller)

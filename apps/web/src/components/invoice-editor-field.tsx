@@ -75,6 +75,18 @@ export function Field({
     'aria-describedby': issue ? `${id}-issue` : undefined,
   }
   const needsReview = fieldNeedsReview(path, field)
+  const confirmText = field.competingEvidence
+    ? 'Aktuellen Wert trotz PDF bestätigen'
+    : 'Bestätigen'
+  const confirmContext = path.startsWith('seller.')
+    ? 'Rechnungssteller'
+    : path.startsWith('buyer.')
+      ? 'Rechnungsempfänger'
+      : path.startsWith('lines.')
+        ? 'Rechnungspositionen'
+        : path.startsWith('vatBreakdown.')
+          ? 'Umsatzsteueraufschlüsselung'
+          : undefined
   const className = `${multiline ? 'min-h-16 ' : ''}${compact ? 'max-w-72 ' : ''}bg-white ${
     selected ? 'ring-2 ring-stone-600' : ''
   } ${needsReview ? 'border-amber-600' : ''}`
@@ -231,6 +243,7 @@ export function Field({
               id={`${id}-confirm`}
               name={`${id}-confirm`}
               type="button"
+              aria-label={`${confirmText}: ${label}${confirmContext ? ` (${confirmContext})` : ''}`}
               size="xs"
               variant="outline"
               className="shrink-0"
@@ -239,9 +252,7 @@ export function Field({
                 onConfirm?.()
               }}
             >
-              {field.competingEvidence
-                ? 'Aktuellen Wert trotz PDF bestätigen'
-                : 'Bestätigen'}
+              {confirmText}
             </Button>
           )}
         </span>

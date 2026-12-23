@@ -3,13 +3,17 @@ import {
   confirmDraftField,
   confirmPaymentReview,
   createInvoiceDraft,
+  editDraftField,
   verifyInvoiceDraft,
 } from '../src/index'
 import { mockInvoice } from '../src/mock-invoice'
+import { SAMPLE_PDF_IDENTITY } from './reviewed-payload-fixture'
 
 /** Synthetic fixture: only the seller and account originate in a profile. */
 export function reviewedProfileDraft(includeBic = true) {
   const draft = createInvoiceDraft()
+  draft.documentIdentity = SAMPLE_PDF_IDENTITY
+  draft.sourcePdfIdentity = SAMPLE_PDF_IDENTITY
   const set = <T>(value: T) => ({ value, status: 'user-confirmed' as const })
   draft.number = set(mockInvoice.number)
   draft.issueDate = set(mockInvoice.issueDate)
@@ -60,7 +64,7 @@ export function reviewedProfileDraft(includeBic = true) {
 
 export function reviewedProfileInvoice(includeBic = true) {
   const draft = reviewedProfileDraft(includeBic)
-  draft.payment.printedPayable = { value: 35700, status: 'user-edited' }
+  draft.payment.printedPayable = editDraftField({ status: 'missing' }, 35700)
   return verifyInvoiceDraft(confirmPaymentReview(draft))
 }
 
@@ -101,6 +105,6 @@ export function reviewedMixedRateDraft() {
   draft.netTotalMinor = set(15000)
   draft.taxTotalMinor = set(2250)
   draft.grossTotalMinor = set(17250)
-  draft.payment.printedPayable = set(17250)
+  draft.payment.printedPayable = editDraftField({ status: 'missing' }, 17250)
   return confirmPaymentReview(draft)
 }

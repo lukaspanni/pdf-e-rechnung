@@ -14,7 +14,7 @@ describe('article occurrence review', () => {
     'retains a reviewer %s decision and exposes newly detected code evidence on rerun',
     async (decision) => {
       const doc = (includeCode: boolean) => ({
-        sourcePdf: new Uint8Array([7, 8, 9]),
+        sourcePdf: new Uint8Array([37, 80, 68, 70, 45, 7, 8, 9]),
         pages: [
           {
             number: 1,

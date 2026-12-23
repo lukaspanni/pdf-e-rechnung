@@ -234,7 +234,7 @@ describe('configured invoice extraction', () => {
       const draft = mapExtractionResultToDraft(result)
       expect(draft.number.source?.sourceItemIds).toContain('number')
       expect(draft.issueDate.source?.sourceItemIds).toContain('date')
-      const previous = structuredClone(draft)
+      const previous = structuredClone(result.draft)
       previous.number = {
         ...previous.number,
         value: 'EDITED',

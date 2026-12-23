@@ -288,7 +288,7 @@ describe('seller profile suggestions', () => {
     proposed.seller.street = confirmDraftField(proposed.seller.street)
     let reviewed = applySellerProfile(proposed, saved)
     expect(profileAssociationIsCurrent(reviewed)).toBe(true)
-    reviewed.payment.printedPayable = { value: 35700, status: 'user-edited' }
+    reviewed.payment.printedPayable = editDraftField({ status: 'missing' }, 35700)
     reviewed = confirmPaymentReview(reviewed)
     expect(verifyInvoiceDraft(reviewed).seller.name).toBe(saved.name)
   })

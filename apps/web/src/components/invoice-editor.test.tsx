@@ -187,7 +187,9 @@ describe('InvoiceEditor', () => {
     const onChange = vi.fn()
     render(<InvoiceEditor draft={draft} onChange={onChange} />)
 
-    const confirmButton = screen.getByRole('button', { name: 'Bestätigen' })
+    const confirmButton = screen.getByRole('button', {
+      name: 'Bestätigen: Rechnungsnummer',
+    })
     expect(confirmButton.closest('label')).toBeNull()
     fireEvent.click(confirmButton)
 
@@ -203,7 +205,9 @@ describe('InvoiceEditor', () => {
     const onChange = vi.fn()
     render(<InvoiceEditor draft={draft} onChange={onChange} />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Bestätigen' }))
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Bestätigen: Rechnungsnummer' }),
+    )
 
     expect(onChange.mock.calls[0]?.[0].number.status).toBe('user-confirmed')
     const completedItem = screen.getByRole('button', {

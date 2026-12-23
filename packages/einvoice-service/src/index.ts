@@ -1,4 +1,5 @@
 import { generateEInvoiceRequestSchema } from '@app/api-contract'
+import { assertSourcePdfIdentity } from '@app/invoice-core'
 import {
   ZugferdRepresentationError,
   ZugferdValidationError,
@@ -53,12 +54,19 @@ export async function generateEInvoice(
     )
   }
 
+  // Keep the checked bytes stable across asynchronous validation and generation.
+  const sourcePdf = Uint8Array.from(parsed.data.pdf)
+  try {
+    await assertSourcePdfIdentity(sourcePdf, parsed.data.invoice)
+  } catch {
+    throw new EInvoiceServiceError('INVALID_INVOICE', 'Die PDF stimmt nicht mit der geprüften Quelldatei überein oder ihre Identität ist nicht verfügbar. PDF erneut öffnen und prüfen.')
+  }
   const startedAt = now()
   // Keep invoice identifiers out of operational logs.
   logger.info('Generating EN 16931 e-invoice')
 
   try {
-    const pdf = await generateZugferdPdf(parsed.data.pdf, parsed.data.invoice)
+    const pdf = await generateZugferdPdf(sourcePdf, parsed.data.invoice)
     const xml = await extractZugferdXml(pdf)
     const validation = await validateZugferdXml(xml)
     if (!validation.valid) {

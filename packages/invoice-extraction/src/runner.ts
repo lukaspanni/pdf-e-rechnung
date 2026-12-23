@@ -1,6 +1,7 @@
-import { refreshPaymentConditions } from '@app/invoice-core'
+import { invalidateExportReviews, mergePayableObservations, refreshPaymentConditions } from '@app/invoice-core'
 import { createExtractionContext } from './context'
 import { documentIdentity } from './document-identity'
+import { extractPayableEvidence } from './payable-evidence'
 import { extractDocumentCandidates } from './document-fields'
 import { extractTableLines } from './line-items'
 import { extractPaymentTerms } from './payment-terms'
@@ -57,11 +58,9 @@ export async function runInvoiceExtraction(
 ): Promise<ExtractionRunResult> {
   const context = 'document' in input ? input : createExtractionContext(input)
   const identity = await documentIdentity(context.document)
-  const existingDraft =
-    options.existingDraft?.documentIdentity &&
-    options.existingDraft.documentIdentity !== identity
-      ? undefined
-      : options.existingDraft
+  const existingDraft = identity && options.existingDraft?.documentIdentity === identity
+    ? options.existingDraft
+    : undefined
   const diagnostics: Array<ExtractionDiagnostic> = []
   const candidates = emptyInvoiceCandidates()
   const append = (
@@ -179,7 +178,18 @@ export async function runInvoiceExtraction(
     existingDraft,
     Boolean(existingDraft?.documentIdentity === identity),
   )
-  draft.documentIdentity = identity
+  if (identity) draft.documentIdentity = identity
+  if (identity && context.document.sourcePdf && identity.startsWith('sha256:'))
+    draft.sourcePdfIdentity = identity
+  const knownSamePdf = Boolean(identity && draft.sourcePdfIdentity && existingDraft?.sourcePdfIdentity === identity)
+  const observations = extractPayableEvidence(context)
+  draft.payment.latestPayableObservations = observations
+  draft.payment.payableObservations = mergePayableObservations(knownSamePdf ? existingDraft?.payment.payableObservations ?? [] : [], observations)
+  if (knownSamePdf && existingDraft) {
+    if (existingDraft.payment.printedPayable) draft.payment.printedPayable = existingDraft.payment.printedPayable
+    if (existingDraft.payment.reviewBinding) draft.payment.reviewBinding = existingDraft.payment.reviewBinding
+    if (existingDraft.zeroVatReviewBinding) draft.zeroVatReviewBinding = existingDraft.zeroVatReviewBinding
+  }
   for (const line of candidates.lines) {
     if (line.value.hasPriceBasis && line.value.unitPriceMinor === undefined)
       diagnostics.push({
@@ -233,6 +243,6 @@ export async function runInvoiceExtraction(
       pluginId: 'mock-semantic',
     })
   }
-  draft = refreshPaymentConditions(draft, existingDraft)
+  draft = invalidateExportReviews(refreshPaymentConditions(draft, existingDraft))
   return { candidates, diagnostics, draft }
 }
