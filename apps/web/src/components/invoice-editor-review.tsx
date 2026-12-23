@@ -80,6 +80,7 @@ export function InvoiceReview({
       discountAmountMinor: 'Skontobetrag',
       discountedPayableAmountMinor: 'Zahlbetrag mit Skonto',
       netPayableAmountMinor: 'Zahlbetrag ohne Skonto',
+      printedPayable: 'Unbedingter Zahlbetrag laut PDF',
       currency: 'Währung',
     }
     const fieldLabel = labels[segment] ?? segment
@@ -102,7 +103,22 @@ export function InvoiceReview({
           ? 0
           : reviewQueue.length - 1
         : (current + offset + reviewQueue.length) % reviewQueue.length
-    document.getElementById(fieldId(reviewQueue[index]!.path))?.focus()
+    focusReview(reviewQueue[index]!.path)
+  }
+  const focusReview = (path: string) => {
+    const id =
+      path === 'lines'
+        ? 'invoice-line-add'
+        : path === 'vatBreakdown'
+          ? 'invoice-vat-add'
+          : /^vatBreakdown\.\d+$/.test(path)
+            ? fieldId(`${path}.rateBasisPoints`)
+            : /^lines\.\d+$/.test(path)
+              ? fieldId(`${path}.description`)
+              : path === 'payment'
+                ? fieldId('payment.iban')
+                : fieldId(path)
+    document.getElementById(id)?.focus()
   }
   return (
     <div className="sticky top-0 z-20 border-b border-stone-300 bg-stone-50">
@@ -132,7 +148,11 @@ export function InvoiceReview({
             Nächster Prüfpunkt <ChevronRight />
           </Button>
           <span className="ml-auto text-xs text-stone-600">
-            {reviewQueue.length} noch zu prüfen
+            {reviewQueue.length
+              ? `${reviewQueue.length} noch zu prüfen`
+              : canGenerate
+                ? '0 noch zu prüfen'
+                : 'Export derzeit nicht möglich'}
           </span>
         </div>
         <div className="mt-2 flex justify-end border-t border-stone-200 pt-2">
@@ -179,9 +199,7 @@ export function InvoiceReview({
                     type="button"
                     className="flex w-full items-start gap-2 py-1 text-left text-xs text-stone-700 hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-stone-600"
                     aria-label={`${reviewTarget(issue.path)}: ${issue.message}${completed ? ', erledigt' : ''}`}
-                    onClick={() =>
-                      document.getElementById(fieldId(issue.path))?.focus()
-                    }
+                    onClick={() => focusReview(issue.path)}
                   >
                     {completed ? (
                       <Check

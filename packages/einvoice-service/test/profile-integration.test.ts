@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { describe, expect, it, vi } from 'vitest'
-import { parseVerifiedInvoice } from '@app/invoice-core'
 import { extractZugferdXml, validateZugferdXml } from '@app/zugferd-adapter'
+import { reviewedSyntheticPayload } from '../../invoice-core/test/reviewed-payload-fixture'
 import { reviewedProfileInvoice } from '../../invoice-core/test/reviewed-profile-fixture'
 import { generateEInvoice } from '../src/index'
 
@@ -36,10 +36,13 @@ describe('reviewed profile at the generation boundary', () => {
         new URL('../../../test-data/sample-invoice.pdf', import.meta.url),
       ),
     )
-    const invoice = parseVerifiedInvoice({
-      ...reviewedProfileInvoice(),
-      number: 'INV-1 & 2',
-    })
+    const invoice = reviewedSyntheticPayload(
+      {
+        ...reviewedProfileInvoice(),
+        number: 'INV-1 & 2',
+      },
+      35700,
+    )
     const result = await generateEInvoice(
       { pdf, invoice },
       { info: () => {}, error: () => {} },
@@ -53,30 +56,34 @@ describe('reviewed profile at the generation boundary', () => {
   it('reports unsupported monetary precision as an actionable validation error', async () => {
     const net = 7100000000000001
     const base = reviewedProfileInvoice()
-    const invoice = parseVerifiedInvoice({
-      ...base,
-      lines: [
-        {
-          ...base.lines[0],
-          quantity: net,
-          unitPriceMinor: 1,
-          netAmountMinor: net,
-          vatCategory: 'Z',
-          vatRateBasisPoints: 0,
-        },
-      ],
-      vatBreakdown: [
-        {
-          vatCategory: 'Z',
-          rateBasisPoints: 0,
-          taxableAmountMinor: net,
-          taxAmountMinor: 0,
-        },
-      ],
-      netTotalMinor: net,
-      taxTotalMinor: 0,
-      grossTotalMinor: net,
-    })
+    const invoice = reviewedSyntheticPayload(
+      {
+        ...base,
+        lines: [
+          {
+            ...base.lines[0],
+            quantity: net,
+            unitPriceMinor: 1,
+            netAmountMinor: net,
+            vatCategory: 'Z',
+            vatRateBasisPoints: 0,
+          },
+        ],
+        vatBreakdown: [
+          {
+            vatCategory: 'Z',
+            rateBasisPoints: 0,
+            taxableAmountMinor: net,
+            taxAmountMinor: 0,
+          },
+        ],
+        netTotalMinor: net,
+        taxTotalMinor: 0,
+        grossTotalMinor: net,
+      },
+      net,
+      true,
+    )
     await expect(
       generateEInvoice(
         { pdf: new Uint8Array([37, 80, 68, 70, 45]), invoice },

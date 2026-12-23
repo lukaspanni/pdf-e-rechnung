@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mockInvoice } from '@app/invoice-core/mock-invoice'
-import { parseVerifiedInvoice } from '@app/invoice-core'
 import {
   ZugferdRepresentationError,
   createZugferdXml,
@@ -8,6 +7,7 @@ import {
   generateZugferdPdf,
   validateZugferdXml,
 } from '@app/zugferd-adapter'
+import { reviewedSyntheticPayload } from '../../invoice-core/test/reviewed-payload-fixture'
 import { generateEInvoice } from '../src/index'
 import type { EInvoiceServiceError, Logger } from '../src/index'
 
@@ -26,7 +26,7 @@ describe('generateEInvoice', () => {
   const logger = { info: vi.fn(), error: vi.fn() }
   const typedLogger: Logger = logger
   const now = vi.fn(() => new Date('2026-01-01T00:00:00Z'))
-  const invoice = parseVerifiedInvoice(mockInvoice)
+  const invoice = reviewedSyntheticPayload(mockInvoice, 35700)
   const pdf = new Uint8Array([37, 80, 68, 70, 45, 1, 2])
   const validatePdfa = vi.fn(() =>
     Promise.resolve({ kind: 'compliant' as const }),

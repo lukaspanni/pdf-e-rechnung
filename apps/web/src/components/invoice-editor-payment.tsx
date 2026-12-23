@@ -1,4 +1,5 @@
 import {
+  confirmPaymentReview,
   invalidateDerivedDueDate,
   netDueDateSuggestion,
   profileAccountReleaseIsCurrent,
@@ -110,6 +111,35 @@ export function InvoicePayment({
   )
   return (
     <Section title="Zahlung">
+      <div className="sm:col-span-2">
+        <Field
+          label="Unbedingter Zahlbetrag laut PDF"
+          {...bind(
+            'payment.printedPayable',
+            draft.payment.printedPayable ?? { status: 'missing' },
+          )}
+          onChange={(v) => update('payment.printedPayable', v, true)}
+          numeric
+        />
+        <p className="text-xs text-stone-700">
+          Den tatsächlich ohne Bedingungen fälligen Betrag separat eingeben;
+          Skontobeträge sind bedingt. Anzahlungen und Rundungsabweichungen
+          werden nicht unterstützt.
+        </p>
+        <Button
+          id="invoice-payment-review-confirm"
+          name="invoice-payment-review-confirm"
+          type="button"
+          size="sm"
+          variant="outline"
+          className="mt-2"
+          disabled={draft.payment.printedPayable?.value === undefined}
+          onClick={() => applyUpdate(confirmPaymentReview)}
+        >
+          Brutto, Währung, Zahlbetrag und Zahlungsdaten mit aktueller PDF
+          verglichen
+        </Button>
+      </div>
       {Boolean(
         draft.grossTotalMinor.value && draft.grossTotalMinor.value > 0,
       ) &&

@@ -45,7 +45,15 @@ describe('0% VAT selection', () => {
     const category = screen.getByLabelText(
       'Umsatzsteuerkategorie für alle 0-%-Positionen',
     )
-    expect(category).toHaveValue('Z')
+    expect(category).toHaveValue('')
+    fireEvent.change(screen.getByLabelText('Unbedingter Zahlbetrag laut PDF'), {
+      target: { value: '100,00' },
+    })
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Brutto, Währung, Zahlbetrag und Zahlungsdaten mit aktueller PDF verglichen',
+      }),
+    )
     fireEvent.change(category, { target: { value: 'E' } })
     fireEvent.click(
       screen.getByRole('button', {
@@ -62,6 +70,11 @@ describe('0% VAT selection', () => {
         'Grund für Steuerbefreiung bzw. Steuerschuldnerschaft',
       ),
       { target: { value: 'Steuerfrei nach § 4 UStG' } },
+    )
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: /Kategorie, Grund und 0-%-Positionen/,
+      }),
     )
     expect(verifyInvoiceDraft(current).vatBreakdown[0]?.vatCategory).toBe('E')
     fireEvent.change(category, { target: { value: 'AE' } })
@@ -83,6 +96,16 @@ describe('0% VAT selection', () => {
     fireEvent.change(screen.getByLabelText('Umsatzsteuer-ID des Empfängers'), {
       target: { value: 'DE123456789' },
     })
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Brutto, Währung, Zahlbetrag und Zahlungsdaten mit aktueller PDF verglichen',
+      }),
+    )
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: /Kategorie, Grund und 0-%-Positionen/,
+      }),
+    )
     const invoice = verifyInvoiceDraft(current)
     expect(invoice.lines[0]?.vatCategory).toBe('AE')
     expect(invoice.vatBreakdown[0]).toMatchObject({
@@ -103,6 +126,11 @@ describe('0% VAT selection', () => {
     ).toHaveFocus()
     fireEvent.click(
       screen.getByRole('button', { name: 'Kategorie bestätigen' }),
+    )
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: /Kategorie, Grund und 0-%-Positionen/,
+      }),
     )
     expect(
       screen.queryByRole('button', {

@@ -549,6 +549,14 @@ describe('Home', () => {
     ]) {
       await user.click(container.querySelector(`#invoice-${path}-confirm`)!)
     }
+    fireEvent.change(screen.getByLabelText('Unbedingter Zahlbetrag laut PDF'), {
+      target: { value: '357,00' },
+    })
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Brutto, Währung, Zahlbetrag und Zahlungsdaten mit aktueller PDF verglichen',
+      }),
+    )
     expect(download).toBeEnabled()
     fireEvent.change(container.querySelector('#invoice-seller-name')!, {
       target: { value: 'Andere GmbH' },

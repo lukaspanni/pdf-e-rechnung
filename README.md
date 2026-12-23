@@ -60,11 +60,22 @@ Java heap limit; the Azure 512 MiB configuration has not been load-tested with
 this validator. On non-Windows hosts, an abruptly killed worker may leave its
 validator process running; monitor and terminate stale processes after a crash.
 
-**Payment limitation:** the XML currently uses the gross total as the amount
-due. Prepayments, payment rounding and other adjustments are not supported or
-reliably detected, and export is not blocked when the printed payable differs.
-Do not export an invoice unless its unconditional amount due has been checked
-against the gross total.
+**Payment limitation:** the XML uses the gross total as the amount due.
+Prepayments, payment rounding and other adjustments are not modeled. The
+reviewer must separately enter the unconditional amount printed as due, compare
+it with the current PDF's gross, currency and payment information, and confirm
+the comparison. Export requires it to equal the gross total; recognizable
+contradictory payment amounts also block export. Conditional Skonto amounts are
+not the unconditional amount due. This check is not a guarantee of visual/PDF
+agreement: the reviewer can enter a false amount, and automatic detection is
+incomplete. Do not export unsupported invoices.
+Payment review metadata can include source-text excerpts and is sent to the
+configured generation service with the invoice; it is not embedded in the XML.
+Its change-detection binding is not an authenticity check: API callers can
+fabricate a review, and the service cannot independently verify the PDF visually.
+
+For 0% VAT the reviewer must choose and confirm the category and, for exemption
+or reverse charge, its reason. Review does not establish legal correctness.
 
 The same multipart endpoint also runs as a plain Node HTTP server, without Azure
 Functions Core Tools or Azure resources. Start `pnpm dev:api` in one terminal
@@ -99,7 +110,9 @@ Press F12 in the desktop app to open WebView DevTools.
 
 The Windows installer workflow builds an NSIS artifact for pull requests and
 publishes a GitHub release when a `v<version>` tag matching the Tauri version is
-pushed. Code signing is not configured, so Windows may warn about the installer.
+pushed. Prerelease versions publish as GitHub prereleases; a public prerelease
+is not private. Code signing is not configured, so Windows may warn about the
+unsigned installer.
 
 ## Azure infrastructure with Terraform / OpenTofu
 

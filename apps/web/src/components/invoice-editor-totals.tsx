@@ -2,6 +2,7 @@ import { Plus, Trash2 } from 'lucide-react'
 import {
   confirmDraftField,
   confirmRetainedVatCopy,
+  confirmZeroVatReview,
   editDraftField,
   retainedVatCopyConflict,
 } from '@app/invoice-core'
@@ -42,7 +43,7 @@ export function InvoiceTotals({
   const hasZeroVat =
     draft.lines.some((line) => line.vatRateBasisPoints.value === 0) ||
     draft.vatBreakdown.some((vat) => vat.rateBasisPoints.value === 0)
-  const zeroCategory = draft.zeroVatCategory?.value ?? 'Z'
+  const zeroCategory = draft.zeroVatCategory?.value
   return (
     <>
       <section className="border-b border-stone-200 px-4 py-4">
@@ -68,7 +69,7 @@ export function InvoiceTotals({
               id={fieldId('zeroVatCategory')}
               name={fieldId('zeroVatCategory')}
               className="h-8 w-full max-w-72 rounded-md border border-stone-300 bg-white px-2"
-              value={zeroCategory}
+              value={zeroCategory ?? ''}
               onChange={(event) => {
                 const category = event.currentTarget.value
                 if (category !== 'Z' && category !== 'E' && category !== 'AE')
@@ -86,13 +87,14 @@ export function InvoiceTotals({
                           current.zeroVatReasonCategory ?? {
                             status: 'missing',
                           },
-                          current.zeroVatCategory?.value ?? 'Z',
+                          current.zeroVatCategory?.value ?? category,
                         ),
                       }
                     : {}),
                 }))
               }}
             >
+              <option value="">Bitte auswählen …</option>
               <option value="Z">0 % – Nullsteuersatz</option>
               <option value="E">Steuerbefreit</option>
               <option value="AE">
@@ -110,7 +112,8 @@ export function InvoiceTotals({
                   variant="outline"
                   onClick={() =>
                     applyUpdate((current) =>
-                      current.zeroVatCategory?.value === zeroCategory
+                      current.zeroVatCategory &&
+                      current.zeroVatCategory.value === zeroCategory
                         ? {
                             ...current,
                             zeroVatCategory: confirmDraftField(
@@ -191,6 +194,18 @@ export function InvoiceTotals({
                 onChange={(value) => update('buyer.vatId', value)}
               />
             )}
+            <Button
+              id="invoice-zero-vat-review-confirm"
+              name="invoice-zero-vat-review-confirm"
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!zeroCategory}
+              onClick={() => applyUpdate(confirmZeroVatReview)}
+            >
+              Kategorie, Grund und 0-%-Positionen mit der PDF geprüft
+            </Button>
+            <p>Die Bestätigung ersetzt keine steuerrechtliche Prüfung.</p>
           </div>
         )}
         {draft.vatBreakdown.map((vat, index) => (

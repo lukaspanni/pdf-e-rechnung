@@ -4,7 +4,9 @@ import { createFileRoute } from '@tanstack/react-router'
 import { runInvoiceExtraction } from '@app/invoice-extraction'
 import {
   applySellerProfile,
+  clearExportReviews,
   effectiveInvoiceLines,
+  invalidateExportReviews,
   verifyInvoiceDraft,
 } from '@app/invoice-core'
 import type { InvoiceDraft, VerifiedInvoice } from '@app/invoice-core'
@@ -70,6 +72,7 @@ export function Home({
   const [narrowWorkspace, setNarrowWorkspace] = useState(false)
   const activeFileRef = useRef<File | null>(null)
   const extractionGeneration = useRef(0)
+  const exportGeneration = useRef(0)
   useEffect(() => {
     const updateLayout = () => setNarrowWorkspace(window.innerWidth < 900)
     updateLayout()
@@ -122,6 +125,8 @@ export function Home({
     if (!loadedDocument) return
     const generation = ++extractionGeneration.current
     const isCurrent = () => generation === extractionGeneration.current
+    exportGeneration.current += 1
+    setDraft((current) => (current ? clearExportReviews(current) : current))
     setExtracting(true)
     setExtractionError(false)
     void (async () => {
@@ -152,7 +157,10 @@ export function Home({
         if (isCurrent()) setExtractionError(true)
       }
     })().finally(() => {
-      if (isCurrent()) setExtracting(false)
+      if (isCurrent()) {
+        setDraft((current) => (current ? clearExportReviews(current) : current))
+        setExtracting(false)
+      }
     })
     return () => {
       if (isCurrent()) extractionGeneration.current += 1
@@ -160,6 +168,7 @@ export function Home({
   }, [loadedDocument, settings.invoiceNumberPatterns, extractionRun])
 
   const updateSettings = useCallback((next: ExtractionSettings) => {
+    exportGeneration.current += 1
     setSettingsProblem(saveExtractionSettings(next))
     const previous = settingsRef.current
     const patternsChanged =
@@ -180,9 +189,11 @@ export function Home({
     const today = localCalendarDate(new Date())
     setDraft((current) =>
       current
-        ? applySellerProfile(
-            applyInvoiceDefaults(current, normalized, today),
-            normalized.sellerProfile ?? {},
+        ? invalidateExportReviews(
+            applySellerProfile(
+              applyInvoiceDefaults(current, normalized, today),
+              normalized.sellerProfile ?? {},
+            ),
           )
         : null,
     )
@@ -199,6 +210,7 @@ export function Home({
 
   function selectFile(candidate: File | undefined) {
     if (!candidate) return
+    exportGeneration.current += 1
     activeFileGeneration.current += 1
     setFileGeneration(activeFileGeneration.current)
     extractionGeneration.current += 1
@@ -230,6 +242,7 @@ export function Home({
 
   async function generateZugferd() {
     if (!file || !verifiedInvoice) return
+    const generation = exportGeneration.current
     setExporting(true)
     setError(null)
     try {
@@ -237,6 +250,7 @@ export function Home({
         new Uint8Array(await file.arrayBuffer()),
         verifiedInvoice,
       )
+      if (generation !== exportGeneration.current) return
       const url = URL.createObjectURL(
         new Blob([Uint8Array.from(pdf).buffer], { type: 'application/pdf' }),
       )
@@ -333,6 +347,10 @@ export function Home({
                     variant="outline"
                     disabled={extracting}
                     onClick={() => {
+                      exportGeneration.current += 1
+                      setDraft((current) =>
+                        current ? clearExportReviews(current) : current,
+                      )
                       extractionGeneration.current += 1
                       setExtracting(true)
                       setExtractionRun((run) => run + 1)
@@ -435,16 +453,19 @@ export function Home({
                             draft={draft}
                             onChange={setDraft}
                             onUpdate={(update) => {
+                              exportGeneration.current += 1
                               const today = localCalendarDate(new Date())
                               setDraft((current) =>
                                 current
-                                  ? applySellerProfile(
-                                      applyInvoiceDefaults(
-                                        update(current),
-                                        settingsRef.current,
-                                        today,
+                                  ? invalidateExportReviews(
+                                      applySellerProfile(
+                                        applyInvoiceDefaults(
+                                          update(current),
+                                          settingsRef.current,
+                                          today,
+                                        ),
+                                        settingsRef.current.sellerProfile ?? {},
                                       ),
-                                      settingsRef.current.sellerProfile ?? {},
                                     )
                                   : current,
                               )

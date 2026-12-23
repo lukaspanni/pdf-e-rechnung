@@ -30,7 +30,7 @@ jobs:
         shell: pwsh
         run: |
           $version = (Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-          if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag does not match the desktop version" }
+          if ($env:GITHUB_REF_NAME -cne "v$version") { throw "Tag does not match the desktop version" }
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - name: Build NSIS installer
@@ -71,4 +71,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ github.ref_name }}
-        run: gh release create "$TAG_NAME" installer/*-setup.exe --verify-tag --title "$TAG_NAME" --generate-notes
+        run: |
+          args=(--verify-tag --title "$TAG_NAME" --generate-notes)
+          version_without_build=${TAG_NAME%%+*}
+          if [[ "$version_without_build" == *-* ]]; then args+=(--prerelease); fi
+          gh release create "$TAG_NAME" installer/*-setup.exe "${args[@]}"

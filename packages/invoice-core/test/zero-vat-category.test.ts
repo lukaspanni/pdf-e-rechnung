@@ -1,17 +1,33 @@
 import { describe, expect, it } from 'vitest'
 import {
+  confirmPaymentReview,
+  confirmZeroVatReview,
   invoiceSchema,
   validateInvoiceDraft,
   verifyInvoiceDraft,
 } from '../src/index'
 import { zeroVatDraft } from './zero-vat-fixture'
+import type { InvoiceDraft } from '../src/index'
+
+function verifyAfterPayment(draft: InvoiceDraft, payable = 10000) {
+  const withAmount = {
+    ...draft,
+    payment: {
+      ...draft.payment,
+      printedPayable: { value: payable, status: 'user-edited' as const },
+    },
+  }
+  return verifyInvoiceDraft(confirmPaymentReview(withAmount))
+}
 
 describe('0% VAT category', () => {
-  it('defaults legacy drafts to Z for both lines and breakdown', () => {
+  it('requires an explicit category instead of defaulting legacy drafts to Z', () => {
     const draft = zeroVatDraft()
     delete draft.zeroVatCategory
     delete draft.zeroVatExemptionReason
-    const invoice = verifyInvoiceDraft(draft)
+    expect(() => verifyAfterPayment(draft)).toThrow(/kategorie/i)
+    draft.zeroVatCategory = { value: 'Z', status: 'user-edited' }
+    const invoice = verifyAfterPayment(confirmZeroVatReview(draft))
     expect(invoice.lines[0]?.vatCategory).toBe('Z')
     expect(invoice.vatBreakdown[0]?.vatCategory).toBe('Z')
   })
@@ -29,14 +45,15 @@ describe('0% VAT category', () => {
           severity: 'error',
         }),
       )
-      expect(() => verifyInvoiceDraft(draft)).toThrow(/Grund/)
+      expect(() => verifyAfterPayment(draft)).toThrow(/Grund/)
       draft.zeroVatExemptionReason = {
         value: 'Synthetic legal reason',
         status: 'extracted',
       }
-      expect(() => verifyInvoiceDraft(draft)).toThrow(/Grund/)
+      expect(() => verifyAfterPayment(draft)).toThrow(/Grund/)
       draft.zeroVatExemptionReason.status = 'user-edited'
-      const invoice = verifyInvoiceDraft(draft)
+      draft.zeroVatReasonCategory = { value: category, status: 'user-edited' }
+      const invoice = verifyAfterPayment(confirmZeroVatReview(draft))
       expect(invoice.lines[0]?.vatCategory).toBe(category)
       expect(invoice.vatBreakdown[0]).toMatchObject({
         vatCategory: category,
@@ -66,15 +83,18 @@ describe('0% VAT category', () => {
       value: 'Reverse charge',
       status: 'user-edited',
     }
-    expect(() => verifyInvoiceDraft(draft)).toThrow(
+    draft.zeroVatReasonCategory = { value: 'AE', status: 'user-edited' }
+    expect(() => verifyAfterPayment(draft)).toThrow(
       /Umsatzsteuer-ID des Empfängers/,
     )
     draft.buyer.vatId = { value: 'DE123456789', status: 'extracted' }
-    expect(() => verifyInvoiceDraft(draft)).toThrow(
+    expect(() => verifyAfterPayment(draft)).toThrow(
       /Umsatzsteuer-ID des Empfängers/,
     )
     draft.buyer.vatId.status = 'user-edited'
-    expect(verifyInvoiceDraft(draft).buyer.vatId).toBe('DE123456789')
+    expect(verifyAfterPayment(confirmZeroVatReview(draft)).buyer.vatId).toBe(
+      'DE123456789',
+    )
   })
 
   it('uses the same 0% category on every zero-rate line, alongside standard-rate lines', () => {
@@ -96,7 +116,8 @@ describe('0% VAT category', () => {
     draft.grossTotalMinor = set(21900)
     draft.zeroVatCategory = set('E')
     draft.zeroVatExemptionReason = set('Steuerfrei nach § 4 UStG')
-    const invoice = verifyInvoiceDraft(draft)
+    draft.zeroVatReasonCategory = set('E')
+    const invoice = verifyAfterPayment(confirmZeroVatReview(draft), 21900)
     expect(invoice.lines.map((line) => line.vatCategory)).toEqual([
       'E',
       'E',
@@ -119,7 +140,8 @@ describe('0% VAT category', () => {
 
   it('rejects mixed 0% categories even in an otherwise consistent invoice payload', () => {
     const draft = zeroVatDraft()
-    const invoice = verifyInvoiceDraft(draft)
+    draft.zeroVatCategory = { value: 'Z', status: 'user-edited' }
+    const invoice = verifyAfterPayment(confirmZeroVatReview(draft))
     const line = invoice.lines[0]!
     const breakdown = invoice.vatBreakdown[0]!
     const mixed = {

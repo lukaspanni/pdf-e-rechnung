@@ -1,8 +1,7 @@
 import { PDFDocument, StandardFonts } from 'pdf-lib'
 import { describe, expect, it } from 'vitest'
 import { generateEInvoice } from '@app/einvoice-service'
-import { parseVerifiedInvoice } from '../../../packages/invoice-core/src/index'
-import { mockInvoice } from '../../../packages/invoice-core/src/mock-invoice'
+import { reviewedProfileInvoice } from '../../../packages/invoice-core/test/reviewed-profile-fixture'
 import { validatePdfa } from '../src/pdfa-validator'
 
 const configured = Boolean(
@@ -16,7 +15,7 @@ describe.skipIf(!configured)('final PDF/A-3b validation with veraPDF', () => {
     const source = await PDFDocument.create()
     source.addPage()
     const result = await generateEInvoice(
-      { pdf: await source.save(), invoice: parseVerifiedInvoice(mockInvoice) },
+      { pdf: await source.save(), invoice: reviewedProfileInvoice() },
       logger,
       undefined,
       validatePdfa,
@@ -32,7 +31,7 @@ describe.skipIf(!configured)('final PDF/A-3b validation with veraPDF', () => {
       generateEInvoice(
         {
           pdf: await source.save(),
-          invoice: parseVerifiedInvoice(mockInvoice),
+          invoice: reviewedProfileInvoice(),
         },
         logger,
         undefined,

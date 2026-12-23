@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "PDF E-Rechnung",
-  "version": "0.1.0",
+  "version": "0.1.0-alpha.1",
   "identifier": "de.pdferechnung.desktop",
   "build": {
     "beforeDevCommand": "node ../../scripts/prepare-pdfa-runtime.mjs && pnpm --filter @app/desktop build:sidecar && pnpm --filter @app/web dev --mode desktop",

@@ -1,10 +1,10 @@
 import { Buffer } from 'node:buffer'
 import { createRequire } from 'node:module'
-import { parseVerifiedInvoice } from '@app/invoice-core'
 import { mockInvoice } from '@app/invoice-core/mock-invoice'
 import { extract, generate } from '@stafyniaksacha/facturx'
 import { PDFDocument, PDFName, PDFNumber, PDFRawStream } from 'pdf-lib'
 import { describe, expect, it } from 'vitest'
+import { reviewedSyntheticPayload } from '../../invoice-core/test/reviewed-payload-fixture'
 import {
   createZugferdXml,
   extractZugferdXml,
@@ -85,10 +85,13 @@ describe('synthetic XMP metadata', () => {
 
   it('derives readable metadata from a synthetic invoice through the adapter', async () => {
     const seller = 'Synthetic & <Café> 😀'
-    const invoice = parseVerifiedInvoice({
-      ...mockInvoice,
-      seller: { ...mockInvoice.seller, name: seller },
-    })
+    const invoice = reviewedSyntheticPayload(
+      {
+        ...mockInvoice,
+        seller: { ...mockInvoice.seller, name: seller },
+      },
+      35700,
+    )
     const source = await PDFDocument.create()
     source.addPage()
     const bytes = await generateZugferdPdf(await source.save(), invoice)

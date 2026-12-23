@@ -4,6 +4,7 @@ import {
   applySellerProfile,
   canAffirmSellerProfile,
   confirmDraftField,
+  confirmPaymentReview,
   createInvoiceDraft,
   editDraftField,
   profileAccountReleaseIsCurrent,
@@ -285,8 +286,10 @@ describe('seller profile suggestions', () => {
     expect(() => verifyInvoiceDraft(proposed)).toThrow()
     proposed.seller.name = confirmDraftField(proposed.seller.name)
     proposed.seller.street = confirmDraftField(proposed.seller.street)
-    const reviewed = applySellerProfile(proposed, saved)
+    let reviewed = applySellerProfile(proposed, saved)
     expect(profileAssociationIsCurrent(reviewed)).toBe(true)
+    reviewed.payment.printedPayable = { value: 35700, status: 'user-edited' }
+    reviewed = confirmPaymentReview(reviewed)
     expect(verifyInvoiceDraft(reviewed).seller.name).toBe(saved.name)
   })
 })

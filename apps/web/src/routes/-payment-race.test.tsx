@@ -38,6 +38,52 @@ vi.mock('@/components/ui/resizable', () => ({
 afterEach(() => vi.unstubAllGlobals())
 
 describe('payment edits during extraction', () => {
+  it('clears confirmations made during a retry even if that retry fails', async () => {
+    const actual = await vi.importActual<typeof InvoiceExtraction>(
+      '@app/invoice-extraction',
+    )
+    const result = await actual.runInvoiceExtraction({ pages: [] })
+    result.draft!.grossTotalMinor = { value: 35700, status: 'user-confirmed' }
+    let fail: (() => void) | undefined
+    vi.mocked(runInvoiceExtraction)
+      .mockResolvedValueOnce(result)
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = () => reject(new Error('Synthetic extraction failure'))
+          }),
+      )
+    const user = userEvent.setup()
+    render(<Home />)
+    await user.upload(
+      screen.getByLabelText('PDF-Datei'),
+      new File(['pdf'], 'synthetic.pdf', { type: 'application/pdf' }),
+    )
+    await screen.findByLabelText('Unbedingter Zahlbetrag laut PDF')
+    await user.click(
+      screen.getByRole('button', { name: 'Erkennung erneut ausführen' }),
+    )
+    await waitFor(() => expect(fail).toBeDefined())
+    fireEvent.change(screen.getByLabelText('Unbedingter Zahlbetrag laut PDF'), {
+      target: { value: '357,00' },
+    })
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Brutto, Währung, Zahlbetrag und Zahlungsdaten mit aktueller PDF verglichen',
+      }),
+    )
+    fail?.()
+    await screen.findByText(/Die erneute Auswertung ist fehlgeschlagen/)
+    expect(
+      screen.getByLabelText('Unbedingter Zahlbetrag laut PDF'),
+    ).toHaveValue('357,00')
+    expect(
+      screen.getByRole('button', {
+        name: /Zahlung · Unbedingter Zahlbetrag laut PDF: Brutto, Währung/,
+      }),
+    ).toBeInTheDocument()
+  })
+
   it('retains the selected anchor, edited period and manual due date after a pending retry', async () => {
     const values = new Map<string, string>()
     vi.stubGlobal('localStorage', {
@@ -67,6 +113,7 @@ describe('payment edits during extraction', () => {
         },
       ],
     })
+    result.draft!.grossTotalMinor = { value: 35700, status: 'user-confirmed' }
     let finish: ((value: typeof result) => void) | undefined
     vi.mocked(runInvoiceExtraction)
       .mockResolvedValueOnce(result)
@@ -102,6 +149,14 @@ describe('payment edits during extraction', () => {
     fireEvent.change(screen.getByLabelText('Fällig am'), {
       target: { value: '2026-04-15' },
     })
+    fireEvent.change(screen.getByLabelText('Unbedingter Zahlbetrag laut PDF'), {
+      target: { value: '357,00' },
+    })
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Brutto, Währung, Zahlbetrag und Zahlungsdaten mit aktueller PDF verglichen',
+      }),
+    )
     finish?.(result)
     await waitFor(() =>
       expect(
@@ -118,6 +173,14 @@ describe('payment edits during extraction', () => {
       31,
     )
     expect(screen.getByLabelText('Fällig am')).toHaveValue('2026-04-15')
+    expect(
+      screen.getByLabelText('Unbedingter Zahlbetrag laut PDF'),
+    ).toHaveValue('357,00')
+    expect(
+      screen.getByRole('button', {
+        name: /Zahlung · Unbedingter Zahlbetrag laut PDF: Brutto, Währung/,
+      }),
+    ).toBeInTheDocument()
     expect(
       screen.getByRole('button', {
         name: 'Nettofälligkeit und Beginn bestätigen',

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PDFDocument, StandardFonts } from 'pdf-lib'
 import { describe, expect, it } from 'vitest'
-import { mockInvoice } from '../../../packages/invoice-core/src/mock-invoice'
+import { reviewedProfileInvoice } from '../../../packages/invoice-core/test/reviewed-profile-fixture'
 
 const entry = fileURLToPath(
   new URL('../src/start-local-server.ts', import.meta.url),
@@ -77,7 +77,7 @@ describe('desktop private pipe protocol', () => {
     const source = await PDFDocument.create()
     source.addPage()
     const pdf = await source.save()
-    const input = request(JSON.stringify(mockInvoice), pdf)
+    const input = request(JSON.stringify(reviewedProfileInvoice()), pdf)
     const responses = await Promise.all([runSidecar(input), runSidecar(input)])
     for (const response of responses) {
       if (
@@ -99,7 +99,10 @@ describe('desktop private pipe protocol', () => {
   it('fails closed when the validator is unavailable', async () => {
     const source = await PDFDocument.create()
     source.addPage()
-    const input = request(JSON.stringify(mockInvoice), await source.save())
+    const input = request(
+      JSON.stringify(reviewedProfileInvoice()),
+      await source.save(),
+    )
     const response = await runSidecar(input, undefined, true)
     expect(response.readUInt16BE()).toBe(503)
     expect(JSON.parse(response.subarray(2).toString())).toMatchObject({
@@ -116,7 +119,10 @@ describe('desktop private pipe protocol', () => {
       const source = await PDFDocument.create()
       const font = await source.embedFont(StandardFonts.Helvetica)
       source.addPage().drawText('Synthetic control', { font })
-      const input = request(JSON.stringify(mockInvoice), await source.save())
+      const input = request(
+        JSON.stringify(reviewedProfileInvoice()),
+        await source.save(),
+      )
       const response = await runSidecar(input)
       expect(response.readUInt16BE()).toBe(422)
       expect(JSON.parse(response.subarray(2).toString())).toMatchObject({
@@ -131,7 +137,10 @@ describe('desktop private pipe protocol', () => {
     try {
       const source = await PDFDocument.create()
       source.addPage()
-      const input = request(JSON.stringify(mockInvoice), await source.save())
+      const input = request(
+        JSON.stringify(reviewedProfileInvoice()),
+        await source.save(),
+      )
       const response = await runSidecar(input, directory)
       expect(response.readUInt16BE()).toBe(500)
       expect(JSON.parse(response.subarray(2).toString())).toEqual({

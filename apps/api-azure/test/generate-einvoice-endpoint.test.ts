@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
 import { parseGenerateEInvoiceRequest } from '@app/api-contract'
 import { mockInvoice } from '../../../packages/invoice-core/src/mock-invoice'
+import { reviewedSyntheticPayload } from '../../../packages/invoice-core/test/reviewed-payload-fixture'
 import {
   extractZugferdXml,
   validateZugferdXml,
@@ -15,7 +16,10 @@ const pdfaPass = () => Promise.resolve({ kind: 'compliant' as const })
 function formWithPdf(pdf: Blob) {
   const form = new FormData()
   form.set('pdf', pdf, 'invoice.pdf')
-  form.set('invoice', JSON.stringify(mockInvoice))
+  form.set(
+    'invoice',
+    JSON.stringify(reviewedSyntheticPayload(mockInvoice, 35700)),
+  )
   return form
 }
 
@@ -34,25 +38,34 @@ describe('generate e-invoice endpoint', () => {
       'innerhalb 10 Tagen 2 % Skonto Skontobetrag: 7,14 EUR Zahlbetrag mit Skonto: 349,86 EUR\n30 Tage netto Zahlbetrag ohne Skonto: 357,00 EUR'
     form.set(
       'invoice',
-      JSON.stringify({
-        ...mockInvoice,
-        payment: {
-          ...mockInvoice.payment,
-          terms,
-          conditions: {
-            discount: {
-              kind: 'relative',
-              days: 10,
-              percentBasisPoints: 200,
-              anchor: { kind: 'unknown' },
+      JSON.stringify(
+        reviewedSyntheticPayload(
+          {
+            ...mockInvoice,
+            payment: {
+              ...mockInvoice.payment,
+              terms,
+              conditions: {
+                discount: {
+                  kind: 'relative',
+                  days: 10,
+                  percentBasisPoints: 200,
+                  anchor: { kind: 'unknown' },
+                },
+                net: {
+                  kind: 'relative',
+                  days: 30,
+                  anchor: { kind: 'unknown' },
+                },
+                discountAmountMinor: 714,
+                discountedPayableAmountMinor: 34986,
+                netPayableAmountMinor: 35700,
+              },
             },
-            net: { kind: 'relative', days: 30, anchor: { kind: 'unknown' } },
-            discountAmountMinor: 714,
-            discountedPayableAmountMinor: 34986,
-            netPayableAmountMinor: 35700,
           },
-        },
-      }),
+          35700,
+        ),
+      ),
     )
     const parsedRequest = parseGenerateEInvoiceRequest({
       invoice: JSON.parse(String(form.get('invoice'))),
@@ -89,22 +102,27 @@ describe('generate e-invoice endpoint', () => {
     const terms = 'bis 10.01.2026 2 % Skonto\nzahlbar bis 31.01.2026 netto'
     form.set(
       'invoice',
-      JSON.stringify({
-        ...mockInvoice,
-        payment: {
-          ...mockInvoice.payment,
-          terms,
-          dueDate: '2026-01-31',
-          conditions: {
-            discount: {
-              kind: 'absolute',
-              date: '2026-01-10',
-              percentBasisPoints: 200,
+      JSON.stringify(
+        reviewedSyntheticPayload(
+          {
+            ...mockInvoice,
+            payment: {
+              ...mockInvoice.payment,
+              terms,
+              dueDate: '2026-01-31',
+              conditions: {
+                discount: {
+                  kind: 'absolute',
+                  date: '2026-01-10',
+                  percentBasisPoints: 200,
+                },
+                net: { kind: 'absolute', date: '2026-01-31' },
+              },
             },
-            net: { kind: 'absolute', date: '2026-01-31' },
           },
-        },
-      }),
+          35700,
+        ),
+      ),
     )
     const result = await handleGenerateEInvoiceForm(
       form,
@@ -143,7 +161,12 @@ describe('generate e-invoice endpoint', () => {
   it('returns an actionable BR-CO-25 error for a positive payable without payment terms or date', async () => {
     const { dueDate: _dueDate, ...payment } = mockInvoice.payment
     const form = formWithPdf(new Blob([new Uint8Array([37, 80, 68, 70, 45])]))
-    form.set('invoice', JSON.stringify({ ...mockInvoice, payment }))
+    form.set(
+      'invoice',
+      JSON.stringify(
+        reviewedSyntheticPayload({ ...mockInvoice, payment }, 35700),
+      ),
+    )
     const result = await handleGenerateEInvoiceForm(form, logger)
     expect(result.status).toBe(422)
     expect(result.body).toContain('BR-CO-25')

@@ -1,6 +1,7 @@
 import {
   applySellerProfile,
   confirmDraftField,
+  confirmPaymentReview,
   createInvoiceDraft,
   verifyInvoiceDraft,
 } from '../src/index'
@@ -58,7 +59,9 @@ export function reviewedProfileDraft(includeBic = true) {
 }
 
 export function reviewedProfileInvoice(includeBic = true) {
-  return verifyInvoiceDraft(reviewedProfileDraft(includeBic))
+  const draft = reviewedProfileDraft(includeBic)
+  draft.payment.printedPayable = { value: 35700, status: 'user-edited' }
+  return verifyInvoiceDraft(confirmPaymentReview(draft))
 }
 
 /** Synthetic, fully reviewed invoice with two independent VAT rates. */
@@ -98,5 +101,6 @@ export function reviewedMixedRateDraft() {
   draft.netTotalMinor = set(15000)
   draft.taxTotalMinor = set(2250)
   draft.grossTotalMinor = set(17250)
-  return draft
+  draft.payment.printedPayable = set(17250)
+  return confirmPaymentReview(draft)
 }

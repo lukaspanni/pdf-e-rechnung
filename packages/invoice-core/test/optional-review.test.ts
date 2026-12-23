@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   applySellerProfile,
   confirmDraftField,
+  confirmPaymentReview,
   createInvoiceDraft,
   editDraftField,
   releaseProfileAccount,
@@ -9,6 +10,16 @@ import {
   verifyInvoiceDraft,
 } from '../src/index'
 import { mockInvoice } from '../src/mock-invoice'
+import type { InvoiceDraft } from '../src/index'
+
+const reviewPayment = (draft: InvoiceDraft) =>
+  confirmPaymentReview({
+    ...draft,
+    payment: {
+      ...draft.payment,
+      printedPayable: { value: 35700, status: 'user-edited' },
+    },
+  })
 
 function reviewedDraft() {
   const draft = createInvoiceDraft()
@@ -61,7 +72,7 @@ describe('optional export fields', () => {
     const draft = reviewedDraft()
     draft.dueDate = { status: 'missing' }
     draft.payment.terms = { value: 'Sofort fällig', status: 'user-confirmed' }
-    const invoice = verifyInvoiceDraft(draft)
+    const invoice = verifyInvoiceDraft(reviewPayment(draft))
     expect(invoice.payment).toEqual({
       iban: mockInvoice.payment.iban,
       terms: 'Sofort fällig',
@@ -87,11 +98,13 @@ describe('optional export fields', () => {
   it('validates a reviewed BIC and omits an explicitly cleared one', () => {
     const draft = reviewedDraft()
     draft.payment.bic = { value: 'COBADEFFXXX', status: 'user-confirmed' }
-    expect(verifyInvoiceDraft(draft).payment.bic).toBe('COBADEFFXXX')
+    expect(verifyInvoiceDraft(reviewPayment(draft)).payment.bic).toBe(
+      'COBADEFFXXX',
+    )
     draft.payment.bic = { value: 'bad', status: 'user-edited' }
     expect(() => verifyInvoiceDraft(draft)).toThrow()
     draft.payment.bic = { value: '', status: 'user-edited' }
-    expect(verifyInvoiceDraft(draft).payment.bic).toBeUndefined()
+    expect(verifyInvoiceDraft(reviewPayment(draft)).payment.bic).toBeUndefined()
   })
 
   it('does not silently substitute the schema default for an unreviewed line unit', () => {
@@ -99,7 +112,9 @@ describe('optional export fields', () => {
     draft.lines[0]!.unitCode = { value: 'C62', status: 'missing' }
     expect(() => verifyInvoiceDraft(draft)).toThrow(/Einheit/)
     draft.lines[0]!.unitCode = confirmDraftField(draft.lines[0]!.unitCode)
-    expect(verifyInvoiceDraft(draft).lines[0]?.unitCode).toBe('C62')
+    expect(verifyInvoiceDraft(reviewPayment(draft)).lines[0]?.unitCode).toBe(
+      'C62',
+    )
     draft.lines[0]!.unitCode = { value: 'HUR', status: 'uncertain' }
     expect(() => verifyInvoiceDraft(draft)).toThrow(/Einheit/)
   })
@@ -126,7 +141,7 @@ describe('optional export fields', () => {
     suggested.payment.iban = confirmDraftField(suggested.payment.iban)
     expect(() => verifyInvoiceDraft(suggested)).toThrow() // BIC is still unresolved.
     suggested.payment.bic = confirmDraftField(suggested.payment.bic!)
-    const invoice = verifyInvoiceDraft(suggested)
+    const invoice = verifyInvoiceDraft(reviewPayment(suggested))
     expect(invoice.seller).toEqual(mockInvoice.seller)
     expect(invoice.payment).toEqual({
       iban: mockInvoice.payment.iban,
@@ -170,7 +185,9 @@ describe('optional export fields', () => {
     proposed.payment.bic = editDraftField(proposed.payment.bic!, 'ABCDEFGH')
     proposed = releaseProfileSeller(proposed, profile)
     proposed = releaseProfileAccount(proposed, profile)
-    expect(verifyInvoiceDraft(proposed).payment.bic).toBe('ABCDEFGH')
+    expect(verifyInvoiceDraft(reviewPayment(proposed)).payment.bic).toBe(
+      'ABCDEFGH',
+    )
     proposed.payment.iban = editDraftField(
       proposed.payment.iban,
       'DE99123456789012345678',
@@ -197,7 +214,9 @@ describe('optional export fields', () => {
     draft = applySellerProfile(draft, {})
     draft = releaseProfileSeller(draft, {})
     draft = releaseProfileAccount(draft, {})
-    expect(verifyInvoiceDraft(draft).payment.iban).toBe(profile.iban)
+    expect(verifyInvoiceDraft(reviewPayment(draft)).payment.iban).toBe(
+      profile.iban,
+    )
     const changedSeller = structuredClone(draft)
     changedSeller.seller.name = editDraftField(
       changedSeller.seller.name,

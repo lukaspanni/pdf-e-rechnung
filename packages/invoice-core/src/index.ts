@@ -8,9 +8,11 @@ import {
   profileSellerReleaseIsCurrent,
 } from './seller-profile'
 import { retainedVatCopyConflict } from './vat-occurrence'
+import { invoiceReviewBinding, paymentEvidence, paymentReviewBinding, unconditionalPaymentAmounts, zeroVatReviewBinding } from './export-review'
 import type { DraftPaymentConditions } from './payment-conditions'
 
 export { calculateLineAmount } from './line-amount'
+export { clearExportReviews, confirmPaymentReview, confirmZeroVatReview, invalidateExportReviews, invoiceReviewBinding, paymentReviewBinding, unconditionalPaymentAmounts, zeroVatReviewBinding } from './export-review'
 export {
   confirmRetainedVatCopy,
   reconcileVatOccurrences,
@@ -124,6 +126,10 @@ export const invoiceSchema = z
       terms: z.string().refine((value) => value.trim().length > 0).optional(),
       conditions: paymentConditionsSchema.optional(),
     }),
+    review: z.object({
+      payment: z.object({ payableMinor: money, confirmed: z.literal(true), binding: z.string().min(1), evidence: z.object({ texts: z.array(z.string()), amounts: z.array(money) }) }),
+      zeroVat: z.object({ confirmed: z.literal(true), binding: z.string().min(1) }).optional(),
+    }).optional(),
   })
   .superRefine((invoice, context) => {
     const add = (path: Array<string | number>, message: string) =>
@@ -221,6 +227,8 @@ export const invoiceSchema = z
         'rateBasisPoints',
       ])
       const key = vatKey(vat.vatCategory, vat.rateBasisPoints)
+      if (!lineVatKeys.has(key))
+        add(['vatBreakdown', index], 'Umsatzsteuergruppe hat keine zugehörige Position')
       if (breakdownVatKeys.has(key))
         add(['vatBreakdown', index], 'Umsatzsteuergruppe ist doppelt vorhanden')
       breakdownVatKeys.add(key)
@@ -448,16 +456,24 @@ export function verifyInvoiceDraft(draft: InvoiceDraft): VerifiedInvoice {
   const selectedZeroCategory = draft.zeroVatCategory
     ? resolvedField(draft.zeroVatCategory)
     : undefined
-  if (hasZeroVat && draft.zeroVatCategory?.value !== undefined && selectedZeroCategory === undefined)
-    throw new Error('Die Umsatzsteuerkategorie für 0 % muss geprüft werden.')
-  const zeroCategory = selectedZeroCategory ?? 'Z'
+  if (hasZeroVat && selectedZeroCategory === undefined)
+    throw new Error('Die Umsatzsteuerkategorie für 0 % ausdrücklich auswählen und prüfen.')
+  const zeroCategory = selectedZeroCategory
   const exemptionReason = draft.zeroVatExemptionReason && resolvedField(draft.zeroVatExemptionReason)
   if (hasZeroVat && (zeroCategory === 'E' || zeroCategory === 'AE') && !exemptionReason?.trim())
     throw new Error('Bitte den Grund für die Steuerbefreiung bzw. Steuerschuldnerschaft angeben.')
-  if (hasZeroVat && (zeroCategory === 'E' || zeroCategory === 'AE') && draft.zeroVatReasonCategory?.value !== undefined && resolvedField(draft.zeroVatReasonCategory) !== zeroCategory)
+  if (hasZeroVat && (zeroCategory === 'E' || zeroCategory === 'AE') && (!draft.zeroVatReasonCategory || resolvedField(draft.zeroVatReasonCategory) !== zeroCategory))
     throw new Error('Bitte den Grund für die gewählte Umsatzsteuerkategorie erneut prüfen.')
   if (hasZeroVat && zeroCategory === 'AE' && !resolvedField(draft.buyer.vatId ?? { status: 'missing' })?.trim())
     throw new Error('Bitte die Umsatzsteuer-ID des Empfängers für Reverse Charge angeben und prüfen.')
+  if (hasZeroVat && (!draft.zeroVatReviewBinding || draft.zeroVatReviewBinding !== zeroVatReviewBinding(draft)))
+    throw new Error('Kategorie und zugehörige 0-%-Positionen mit der PDF vergleichen und bestätigen.')
+  if (!draft.payment.printedPayable || resolvedField(draft.payment.printedPayable) === undefined || draft.payment.printedPayable.value === undefined || !Number.isSafeInteger(draft.payment.printedPayable.value) || draft.payment.printedPayable.value < 0)
+    throw new Error('Unbedingten Zahlbetrag aus der PDF eingeben.')
+  if (draft.payment.printedPayable.value !== resolvedField(draft.grossTotalMinor))
+    throw new Error('Der unbedingte Zahlbetrag weicht von der Bruttosumme ab. Anzahlungen und Rundungen werden nicht unterstützt.')
+  if (!draft.payment.reviewBinding || draft.payment.reviewBinding !== paymentReviewBinding(draft))
+    throw new Error('Bruttosumme, Währung, unbedingten Zahlbetrag und Zahlungsdaten mit der aktuellen PDF vergleichen und bestätigen.')
   const value = {
     number: resolvedField(draft.number),
     issueDate: resolvedField(draft.issueDate),
@@ -530,11 +546,35 @@ export function verifyInvoiceDraft(draft: InvoiceDraft): VerifiedInvoice {
         : {}),
     },
   }
-  return invoiceSchema.parse(value) as VerifiedInvoice
+  const invoice = invoiceSchema.parse(value)
+  const evidence = paymentEvidence(draft)
+  const binding = invoiceReviewBinding(invoice, evidence)
+  return parseVerifiedInvoice({ ...invoice, review: {
+    payment: { payableMinor: draft.payment.printedPayable.value, confirmed: true, binding, evidence },
+    ...(hasZeroVat ? { zeroVat: { confirmed: true, binding } } : {}),
+  } })
 }
 
 export function parseVerifiedInvoice(value: unknown): VerifiedInvoice {
-  return invoiceSchema.parse(value) as VerifiedInvoice
+  const invoice = invoiceSchema.parse(value)
+  const binding = invoiceReviewBinding(invoice)
+  if (!invoice.review?.payment || invoice.review.payment.binding !== binding)
+    throw new Error('Zahlbetrag und Zahlungsdaten müssen für diese Rechnung ausdrücklich geprüft werden.')
+  if (invoice.review.payment.payableMinor !== invoice.grossTotalMinor)
+    throw new Error('Unbedingter Zahlbetrag und Bruttosumme stimmen nicht überein; Anzahlungen und Rundungen werden nicht unterstützt.')
+  const observed = [
+    ...(invoice.payment.conditions?.netPayableAmountMinor === undefined ? [] : [invoice.payment.conditions.netPayableAmountMinor]),
+    ...unconditionalPaymentAmounts(invoice.payment.terms ?? ''),
+    ...invoice.review.payment.evidence.amounts,
+    ...invoice.review.payment.evidence.texts.flatMap(unconditionalPaymentAmounts),
+  ]
+  if (observed.some((amount) => amount !== invoice.review?.payment.payableMinor))
+    throw new Error('Zahlungsdaten enthalten einen widersprechenden unbedingten Zahlbetrag. Rechnung und Zahlungsdaten prüfen; Export nicht unterstützt.')
+  if (invoice.lines.some((line) => line.vatRateBasisPoints === 0) || invoice.vatBreakdown.some((vat) => vat.rateBasisPoints === 0)) {
+    if (!invoice.review.zeroVat || invoice.review.zeroVat.binding !== binding)
+      throw new Error('0-%-Umsatzsteuerkategorie und Grund müssen ausdrücklich für diese Rechnung geprüft werden.')
+  }
+  return invoice as VerifiedInvoice
 }
 
 export type ExtractionStatus =
@@ -624,6 +664,7 @@ export type InvoiceDraft = {
   zeroVatCategory?: DraftField<ZeroVatCategory>
   zeroVatExemptionReason?: DraftField<string>
   zeroVatReasonCategory?: DraftField<ZeroVatCategory>
+  zeroVatReviewBinding?: string
   lines: Array<{
     manualId?: string
     occurrence?: {
@@ -662,6 +703,8 @@ export type InvoiceDraft = {
     terms: DraftField<string>
     conditions?: DraftPaymentConditions
     derivedDueDate?: { date: string; key: string }
+    printedPayable?: DraftField<number>
+    reviewBinding?: string
   }
 }
 
@@ -769,15 +812,24 @@ export function validateInvoiceDraft(
 ): Array<DraftValidationIssue> {
   const issues: Array<DraftValidationIssue> = []
   const hasZeroVat = effectiveInvoiceLines(draft).some((line) => line.vatRateBasisPoints.value === 0) || draft.vatBreakdown.some((vat) => vat.rateBasisPoints.value === 0)
-  const category = draft.zeroVatCategory?.value ?? 'Z'
-  if (hasZeroVat && draft.zeroVatCategory?.value !== undefined && resolvedField(draft.zeroVatCategory) === undefined)
-    issues.push({ path: 'zeroVatCategory', message: 'Umsatzsteuerkategorie für 0 % prüfen', severity: 'error' })
+  const category = draft.zeroVatCategory?.value
+  if (hasZeroVat && (!draft.zeroVatCategory || resolvedField(draft.zeroVatCategory) === undefined || !draft.zeroVatReviewBinding || draft.zeroVatReviewBinding !== zeroVatReviewBinding(draft)))
+    issues.push({ path: 'zeroVatCategory', message: '0-%-Kategorie auswählen und zusammen mit den Positionen bestätigen', severity: 'error' })
   if (hasZeroVat && (category === 'E' || category === 'AE') && (!draft.zeroVatExemptionReason || !resolvedField(draft.zeroVatExemptionReason)?.trim()))
     issues.push({ path: 'zeroVatExemptionReason', message: 'Grund für die Steuerbefreiung bzw. Steuerschuldnerschaft angeben und prüfen', severity: 'error' })
-  if (hasZeroVat && (category === 'E' || category === 'AE') && draft.zeroVatReasonCategory?.value !== undefined && resolvedField(draft.zeroVatReasonCategory) !== category)
+  if (hasZeroVat && (category === 'E' || category === 'AE') && (!draft.zeroVatReasonCategory || resolvedField(draft.zeroVatReasonCategory) !== category))
     issues.push({ path: 'zeroVatExemptionReason', message: 'Grund für die gewählte Umsatzsteuerkategorie erneut prüfen', severity: 'error' })
   if (hasZeroVat && category === 'AE' && (!draft.buyer.vatId || !resolvedField(draft.buyer.vatId)?.trim()))
     issues.push({ path: 'buyer.vatId', message: 'Umsatzsteuer-ID des Empfängers für Reverse Charge angeben und prüfen', severity: 'error' })
+  const payable = draft.payment.printedPayable?.value
+  if (payable === undefined || !draft.payment.printedPayable || resolvedField(draft.payment.printedPayable) === undefined || !Number.isSafeInteger(payable) || payable < 0)
+    issues.push({ path: 'payment.printedPayable', message: 'Unbedingten Zahlbetrag aus der PDF eingeben', severity: 'error' })
+  else if (draft.grossTotalMinor.value !== payable)
+    issues.push({ path: 'payment.printedPayable', message: 'Zahlbetrag weicht von der Bruttosumme ab; Anzahlungen und Rundungen werden nicht unterstützt', severity: 'error' })
+  else if ([...paymentEvidence(draft).amounts, ...paymentEvidence(draft).texts.flatMap(unconditionalPaymentAmounts)].some((amount) => amount !== payable))
+    issues.push({ path: 'payment.printedPayable', message: 'Zahlungsdaten enthalten einen widersprechenden unbedingten Zahlbetrag; Rechnung prüfen, Export nicht unterstützt', severity: 'error' })
+  else if (!draft.payment.reviewBinding || draft.payment.reviewBinding !== paymentReviewBinding(draft))
+    issues.push({ path: 'payment.printedPayable', message: 'Brutto, Währung, Zahlbetrag und Zahlungsdaten mit der PDF vergleichen und bestätigen', severity: 'error' })
   if (paymentDeadlineRequired(draft.grossTotalMinor.value, draft.dueDate.value, draft.payment.terms.value))
     issues.push({ path: 'payment.terms', message: 'BR-CO-25: Bei positivem Zahlbetrag Fälligkeit oder Zahlungsbedingungen angeben.', severity: 'error' })
   const parsedPayment = parsePaymentConditions(draft.payment.terms.value ?? '')
@@ -799,19 +851,33 @@ export function validateInvoiceDraft(
   const required: Array<[string, DraftField<unknown>]> = [
     ['number', draft.number],
     ['issueDate', draft.issueDate],
+    ['deliveryDate', draft.deliveryDate],
+    ['currency', draft.currency],
     ['seller.name', draft.seller.name],
+    ['seller.street', draft.seller.street],
+    ['seller.postalCode', draft.seller.postalCode],
+    ['seller.city', draft.seller.city],
+    ['seller.countryCode', draft.seller.countryCode],
+    ['seller.vatId', draft.seller.vatId ?? { status: 'missing' }],
     ['buyer.name', draft.buyer.name],
+    ['buyer.street', draft.buyer.street],
+    ['buyer.postalCode', draft.buyer.postalCode],
+    ['buyer.city', draft.buyer.city],
+    ['buyer.countryCode', draft.buyer.countryCode],
+    ['payment.iban', draft.payment.iban],
     ['netTotalMinor', draft.netTotalMinor],
     ['taxTotalMinor', draft.taxTotalMinor],
     ['grossTotalMinor', draft.grossTotalMinor],
   ]
   for (const [path, field] of required) {
-    if (field.value === undefined || field.value === '')
+    if (field.value === undefined || (typeof field.value === 'string' && !field.value.trim()))
       issues.push({
         path,
         message: 'Pflichtangabe fehlt',
         severity: 'error',
       })
+    else if (field.status === 'missing')
+      issues.push({ path, message: 'Pflichtangabe eingeben oder bestätigen', severity: 'error' })
   }
   const uncertain = (path: string, field: DraftField<unknown>) => {
     if (field.status === 'uncertain' || field.status === 'extracted')
@@ -825,6 +891,19 @@ export function validateInvoiceDraft(
       })
   }
   required.forEach(([path, field]) => uncertain(path, field))
+  for (const [path, field, schema] of [
+    ['issueDate', draft.issueDate, date], ['deliveryDate', draft.deliveryDate, date],
+    ['dueDate', draft.dueDate, date], ['currency', draft.currency, currency],
+    ['seller.countryCode', draft.seller.countryCode, country], ['buyer.countryCode', draft.buyer.countryCode, country],
+    ['payment.iban', draft.payment.iban, z.string().regex(/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/)],
+  ] as const) {
+    if (field.value && !schema.safeParse(field.value).success)
+      issues.push({ path, message: 'Ungültiges Format; bitte korrigieren', severity: 'error' })
+  }
+  if (!effectiveInvoiceLines(draft).length)
+    issues.push({ path: 'lines', message: 'Mindestens eine Position hinzufügen', severity: 'error' })
+  if (!draft.vatBreakdown.length)
+    issues.push({ path: 'vatBreakdown', message: 'Umsatzsteuergruppe hinzufügen', severity: 'error' })
   const visibleLines = new Set(effectiveInvoiceLines(draft))
   draft.lines.forEach((line, index) => {
     if (!visibleLines.has(line)) return
@@ -918,6 +997,14 @@ export function validateInvoiceDraft(
       severity: 'error',
     })
   draft.vatBreakdown.forEach((vat, index) => {
+    for (const [name, field] of [
+      ['rateBasisPoints', vat.rateBasisPoints],
+      ['taxableAmountMinor', vat.taxableAmountMinor],
+      ['taxAmountMinor', vat.taxAmountMinor],
+    ] as const) {
+      if (field.value === undefined || field.status === 'missing')
+        issues.push({ path: `vatBreakdown.${index}.${name}`, message: 'Pflichtangabe eingeben oder bestätigen', severity: 'error' })
+    }
     if (retainedVatCopyConflict(draft, vat))
       issues.push({
         path: `vatBreakdown.${index}.rateBasisPoints`,
@@ -994,6 +1081,16 @@ export function validateInvoiceDraft(
       message: 'Bruttosumme entspricht nicht Nettosumme + Umsatzsteuer',
       severity: 'error',
     })
+  if (!issues.some((issue) => issue.severity === 'error')) {
+    try { verifyInvoiceDraft(draft) } catch (error) {
+      if (error instanceof z.ZodError) {
+        for (const issue of error.issues)
+          issues.push({ path: issue.path.join('.'), message: issue.message, severity: 'error' })
+      } else {
+        issues.push({ path: 'number', message: error instanceof Error ? error.message : 'Rechnung erneut prüfen', severity: 'error' })
+      }
+    }
+  }
   return issues
 }
 

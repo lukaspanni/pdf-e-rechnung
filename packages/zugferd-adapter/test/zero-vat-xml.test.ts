@@ -1,6 +1,10 @@
 import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
-import { verifyInvoiceDraft } from '@app/invoice-core'
+import {
+  confirmPaymentReview,
+  confirmZeroVatReview,
+  verifyInvoiceDraft,
+} from '@app/invoice-core'
 import { zeroVatDraft } from '../../invoice-core/test/zero-vat-fixture'
 import {
   createZugferdXml,
@@ -13,16 +17,21 @@ describe('0% VAT XML', () => {
   it.each(['Z', 'E', 'AE'] as const)(
     'serializes and validates %s in actual embedded XML',
     async (category) => {
-      const draft = zeroVatDraft()
+      let draft = zeroVatDraft()
       draft.zeroVatCategory = { value: category, status: 'user-edited' }
-      if (category !== 'Z')
+      if (category !== 'Z') {
         draft.zeroVatExemptionReason = {
           value:
             category === 'AE' ? 'Reverse charge' : 'Steuerfrei nach § 4 UStG',
           status: 'user-edited',
         }
+        draft.zeroVatReasonCategory = { value: category, status: 'user-edited' }
+      }
       if (category === 'AE')
         draft.buyer.vatId = { value: 'DE123456789', status: 'user-edited' }
+      draft.payment.printedPayable = { value: 10000, status: 'user-edited' }
+      draft = confirmPaymentReview(draft)
+      draft = confirmZeroVatReview(draft)
       const invoice = verifyInvoiceDraft(draft)
       const xml = await createZugferdXml(invoice)
       expect(

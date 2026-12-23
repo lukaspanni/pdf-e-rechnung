@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mockInvoice } from '@app/invoice-core/mock-invoice'
-import { parseVerifiedInvoice } from '@app/invoice-core'
+import { reviewedProfileInvoice } from '../../../../packages/invoice-core/test/reviewed-profile-fixture'
 import { createDesktopEInvoiceGenerator } from './desktop-einvoice-generator'
 import { EInvoiceGenerationError } from './http-einvoice-generator'
 
@@ -15,7 +14,7 @@ describe('desktop e-invoice generator', () => {
 
   it('uses the Tauri command and returns its PDF', async () => {
     invoke.mockResolvedValue([0, 200, 37, 80, 68, 70, 45])
-    const invoice = parseVerifiedInvoice(mockInvoice)
+    const invoice = reviewedProfileInvoice()
     await expect(
       createDesktopEInvoiceGenerator().generate(
         new Uint8Array([1, 2]),
@@ -39,7 +38,7 @@ describe('desktop e-invoice generator', () => {
     await expect(
       createDesktopEInvoiceGenerator().generate(
         new Uint8Array([1]),
-        parseVerifiedInvoice(mockInvoice),
+        reviewedProfileInvoice(),
       ),
     ).rejects.toMatchObject({ code: 'DESKTOP_UNAVAILABLE' })
   })
@@ -51,7 +50,7 @@ describe('desktop e-invoice generator', () => {
     const fetcher = vi.fn()
     vi.stubGlobal('fetch', fetcher)
     const error: unknown = await createDesktopEInvoiceGenerator()
-      .generate(new Uint8Array([1]), parseVerifiedInvoice(mockInvoice))
+      .generate(new Uint8Array([1]), reviewedProfileInvoice())
       .catch((cause: unknown) => cause)
     expect(error).toBeInstanceOf(EInvoiceGenerationError)
     if (!(error instanceof EInvoiceGenerationError))
@@ -73,7 +72,7 @@ describe('desktop e-invoice generator', () => {
     await expect(
       createDesktopEInvoiceGenerator().generate(
         new Uint8Array([1]),
-        parseVerifiedInvoice(mockInvoice),
+        reviewedProfileInvoice(),
       ),
     ).rejects.toMatchObject({
       code: 'INVALID_INVOICE',
@@ -95,7 +94,7 @@ describe('desktop e-invoice generator', () => {
     await expect(
       createDesktopEInvoiceGenerator().generate(
         new Uint8Array([1]),
-        parseVerifiedInvoice(mockInvoice),
+        reviewedProfileInvoice(),
       ),
     ).rejects.toMatchObject({ message: 'PDF/A invalid. PDF/A-3b: 6.2.11.4.1' })
   })
@@ -110,7 +109,7 @@ describe('desktop e-invoice generator', () => {
     const { eInvoiceGenerator } =
       await import('./configured-einvoice-generator')
     const error: unknown = await eInvoiceGenerator
-      .generate(new Uint8Array([1]), parseVerifiedInvoice(mockInvoice))
+      .generate(new Uint8Array([1]), reviewedProfileInvoice())
       .catch((cause: unknown) => cause)
     expect(error).toBeInstanceOf(Error)
     expect(invoke).toHaveBeenCalledOnce()

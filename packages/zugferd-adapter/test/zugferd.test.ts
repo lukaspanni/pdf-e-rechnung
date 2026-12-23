@@ -2,11 +2,13 @@ import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
 import {
   confirmDraftField,
+  confirmPaymentReview,
+  confirmZeroVatReview,
   parseInvoice,
-  parseVerifiedInvoice,
   verifyInvoiceDraft,
 } from '@app/invoice-core'
 import { mockInvoice } from '@app/invoice-core/mock-invoice'
+import { reviewedSyntheticPayload } from '../../invoice-core/test/reviewed-payload-fixture'
 import {
   reviewedMixedRateDraft,
   reviewedProfileDraft,
@@ -21,12 +23,19 @@ import {
 } from '../src/index'
 
 describe('ZUGFeRD adapter', () => {
-  const verifiedInvoice = parseVerifiedInvoice(mockInvoice)
+  const verifiedInvoice = reviewedSyntheticPayload(mockInvoice, 35700)
 
   it('retains reviewed text and due date in the embedded XML without applying a discount', async () => {
     const terms = 'innerhalb 10 Tagen 2 % Skonto & Rabatt\n30 Tage netto'
-    const invoice = parseVerifiedInvoice({ ...mockInvoice, payment: { ...mockInvoice.payment, terms } })
-    const pdf = new Uint8Array(await readFile(new URL('../../../test-data/sample-invoice.pdf', import.meta.url)))
+    const invoice = reviewedSyntheticPayload(
+      { ...mockInvoice, payment: { ...mockInvoice.payment, terms } },
+      35700,
+    )
+    const pdf = new Uint8Array(
+      await readFile(
+        new URL('../../../test-data/sample-invoice.pdf', import.meta.url),
+      ),
+    )
     const xml = await extractZugferdXml(await generateZugferdPdf(pdf, invoice))
     expect(xml).toContain('innerhalb 10 Tagen 2 % Skonto &amp; Rabatt')
     expect(xml).toContain('30 Tage netto')
@@ -37,7 +46,10 @@ describe('ZUGFeRD adapter', () => {
 
   it('writes payment terms without inventing a due date', async () => {
     const { dueDate: _dueDate, ...payment } = mockInvoice.payment
-    const invoice = parseVerifiedInvoice({ ...mockInvoice, payment: { ...payment, terms: '30 Tage netto' } })
+    const invoice = reviewedSyntheticPayload(
+      { ...mockInvoice, payment: { ...payment, terms: '30 Tage netto' } },
+      35700,
+    )
     const xml = await createZugferdXml(invoice)
     expect(xml).toContain('<ram:Description>30 Tage netto</ram:Description>')
     expect(xml).not.toContain('<ram:DueDateDateTime>')
@@ -46,24 +58,52 @@ describe('ZUGFeRD adapter', () => {
 
   it('does not fabricate payment terms and refuses positive payable without either term', async () => {
     const { dueDate: _dueDate, ...payment } = mockInvoice.payment
-    const xml = await createZugferdXml(parseVerifiedInvoice({ ...mockInvoice, payment }))
+    const xml = await createZugferdXml(
+      reviewedSyntheticPayload({ ...mockInvoice, payment }, 35700),
+    )
     const validation = await validateZugferdXml(xml)
     expect(xml).not.toContain('<ram:SpecifiedTradePaymentTerms>')
     // The installed Schematron may omit BR-CO-25; XML validation checks it independently.
     expect(validation.valid).toBe(false)
     expect(validation.errors.join(' ')).toContain('BR-CO-25')
-    const pdf = new Uint8Array(await readFile(new URL('../../../test-data/sample-invoice.pdf', import.meta.url)))
-    await expect(generateZugferdPdf(pdf, parseVerifiedInvoice({ ...mockInvoice, payment }))).rejects.toThrow(/BR-CO-25/)
+    const pdf = new Uint8Array(
+      await readFile(
+        new URL('../../../test-data/sample-invoice.pdf', import.meta.url),
+      ),
+    )
+    await expect(
+      generateZugferdPdf(
+        pdf,
+        reviewedSyntheticPayload({ ...mockInvoice, payment }, 35700),
+      ),
+    ).rejects.toThrow(/BR-CO-25/)
   }, 30_000)
 
   it('allows a zero-payable invoice without due date or terms', async () => {
     const { dueDate: _dueDate, ...payment } = mockInvoice.payment
-    const invoice = parseVerifiedInvoice({ ...mockInvoice, payment,
-      lines: [{ ...mockInvoice.lines[0], unitPriceMinor: 0, netAmountMinor: 0 }],
-      vatBreakdown: mockInvoice.vatBreakdown.map((vat) => ({ ...vat, taxableAmountMinor: 0, taxAmountMinor: 0 })),
-      netTotalMinor: 0, taxTotalMinor: 0, grossTotalMinor: 0,
-    })
-    const pdf = new Uint8Array(await readFile(new URL('../../../test-data/sample-invoice.pdf', import.meta.url)))
+    const invoice = reviewedSyntheticPayload(
+      {
+        ...mockInvoice,
+        payment,
+        lines: [
+          { ...mockInvoice.lines[0], unitPriceMinor: 0, netAmountMinor: 0 },
+        ],
+        vatBreakdown: mockInvoice.vatBreakdown.map((vat) => ({
+          ...vat,
+          taxableAmountMinor: 0,
+          taxAmountMinor: 0,
+        })),
+        netTotalMinor: 0,
+        taxTotalMinor: 0,
+        grossTotalMinor: 0,
+      },
+      0,
+    )
+    const pdf = new Uint8Array(
+      await readFile(
+        new URL('../../../test-data/sample-invoice.pdf', import.meta.url),
+      ),
+    )
     const xml = await extractZugferdXml(await generateZugferdPdf(pdf, invoice))
     expect(xml).not.toContain('<ram:SpecifiedTradePaymentTerms>')
   }, 30_000)
@@ -123,7 +163,7 @@ describe('ZUGFeRD adapter', () => {
       ],
     })
     const extracted = result.draft!.lines[0]!
-    const draft = reviewedProfileDraft()
+    let draft = reviewedProfileDraft()
     draft.lines = [
       {
         ...extracted,
@@ -146,6 +186,10 @@ describe('ZUGFeRD adapter', () => {
     draft.netTotalMinor = { value: 3, status: 'user-confirmed' }
     draft.taxTotalMinor = { value: 0, status: 'user-confirmed' }
     draft.grossTotalMinor = { value: 3, status: 'user-confirmed' }
+    draft.payment.printedPayable = { value: 3, status: 'user-edited' }
+    draft.zeroVatCategory = { value: 'Z', status: 'user-edited' }
+    draft = confirmPaymentReview(draft)
+    draft = confirmZeroVatReview(draft)
     const xml = await createZugferdXml(verifyInvoiceDraft(draft))
     expect(xml).toContain(
       '<ram:Name>Synthetic component 000394 0012-004 01234.05678-90-12345</ram:Name>',
@@ -181,7 +225,9 @@ describe('ZUGFeRD adapter', () => {
       taxTotalMinor: 0,
       grossTotalMinor: 100,
     })
-    const xml = await createZugferdXml(parseVerifiedInvoice(zeroRated))
+    const xml = await createZugferdXml(
+      reviewedSyntheticPayload(zeroRated, 100, true),
+    )
     expect(xml).toContain('<ram:ID>RE-2026-0001</ram:ID>')
     expect(xml).toContain('<ram:CategoryCode>Z</ram:CategoryCode>')
     expect(xml).toContain(
@@ -193,32 +239,36 @@ describe('ZUGFeRD adapter', () => {
     'emits and validates a reviewed price basis of %s',
     async (basis) => {
       const net = basis === 100 ? 3 : 300
-      const invoice = parseVerifiedInvoice({
-        ...mockInvoice,
-        lines: [
-          {
-            ...mockInvoice.lines[0],
-            unitCode: 'C62',
-            quantity: 3,
-            unitPriceMinor: 100,
-            priceBasisQuantity: basis,
-            netAmountMinor: net,
-            vatCategory: 'Z',
-            vatRateBasisPoints: 0,
-          },
-        ],
-        vatBreakdown: [
-          {
-            vatCategory: 'Z',
-            rateBasisPoints: 0,
-            taxableAmountMinor: net,
-            taxAmountMinor: 0,
-          },
-        ],
-        netTotalMinor: net,
-        taxTotalMinor: 0,
-        grossTotalMinor: net,
-      })
+      const invoice = reviewedSyntheticPayload(
+        {
+          ...mockInvoice,
+          lines: [
+            {
+              ...mockInvoice.lines[0],
+              unitCode: 'C62',
+              quantity: 3,
+              unitPriceMinor: 100,
+              priceBasisQuantity: basis,
+              netAmountMinor: net,
+              vatCategory: 'Z',
+              vatRateBasisPoints: 0,
+            },
+          ],
+          vatBreakdown: [
+            {
+              vatCategory: 'Z',
+              rateBasisPoints: 0,
+              taxableAmountMinor: net,
+              taxAmountMinor: 0,
+            },
+          ],
+          netTotalMinor: net,
+          taxTotalMinor: 0,
+          grossTotalMinor: net,
+        },
+        net,
+        true,
+      )
       const xml = await createZugferdXml(invoice)
       expect(xml).toMatch(
         new RegExp(
@@ -238,32 +288,36 @@ describe('ZUGFeRD adapter', () => {
   )
 
   it('rounds a fractional per-unit price only at the final line amount', async () => {
-    const invoice = parseVerifiedInvoice({
-      ...mockInvoice,
-      lines: [
-        {
-          ...mockInvoice.lines[0],
-          unitCode: 'C62',
-          quantity: 3,
-          unitPriceMinor: 100,
-          priceBasisQuantity: 200,
-          netAmountMinor: 2,
-          vatCategory: 'Z',
-          vatRateBasisPoints: 0,
-        },
-      ],
-      vatBreakdown: [
-        {
-          vatCategory: 'Z',
-          rateBasisPoints: 0,
-          taxableAmountMinor: 2,
-          taxAmountMinor: 0,
-        },
-      ],
-      netTotalMinor: 2,
-      taxTotalMinor: 0,
-      grossTotalMinor: 2,
-    })
+    const invoice = reviewedSyntheticPayload(
+      {
+        ...mockInvoice,
+        lines: [
+          {
+            ...mockInvoice.lines[0],
+            unitCode: 'C62',
+            quantity: 3,
+            unitPriceMinor: 100,
+            priceBasisQuantity: 200,
+            netAmountMinor: 2,
+            vatCategory: 'Z',
+            vatRateBasisPoints: 0,
+          },
+        ],
+        vatBreakdown: [
+          {
+            vatCategory: 'Z',
+            rateBasisPoints: 0,
+            taxableAmountMinor: 2,
+            taxAmountMinor: 0,
+          },
+        ],
+        netTotalMinor: 2,
+        taxTotalMinor: 0,
+        grossTotalMinor: 2,
+      },
+      2,
+      true,
+    )
     const xml = await createZugferdXml(invoice)
     expect(xml).toMatch(
       /<ram:BasisQuantity unitCode="C62">200<\/ram:BasisQuantity>/,
@@ -276,59 +330,67 @@ describe('ZUGFeRD adapter', () => {
 
   it('refuses a price that cannot survive XML number serialization exactly', async () => {
     const amount = Number.MAX_SAFE_INTEGER
-    const invoice = parseVerifiedInvoice({
-      ...mockInvoice,
-      lines: [
-        {
-          ...mockInvoice.lines[0],
-          quantity: 1,
-          unitPriceMinor: amount,
-          netAmountMinor: amount,
-          vatCategory: 'Z',
-          vatRateBasisPoints: 0,
-        },
-      ],
-      vatBreakdown: [
-        {
-          vatCategory: 'Z',
-          rateBasisPoints: 0,
-          taxableAmountMinor: amount,
-          taxAmountMinor: 0,
-        },
-      ],
-      netTotalMinor: amount,
-      taxTotalMinor: 0,
-      grossTotalMinor: amount,
-    })
+    const invoice = reviewedSyntheticPayload(
+      {
+        ...mockInvoice,
+        lines: [
+          {
+            ...mockInvoice.lines[0],
+            quantity: 1,
+            unitPriceMinor: amount,
+            netAmountMinor: amount,
+            vatCategory: 'Z',
+            vatRateBasisPoints: 0,
+          },
+        ],
+        vatBreakdown: [
+          {
+            vatCategory: 'Z',
+            rateBasisPoints: 0,
+            taxableAmountMinor: amount,
+            taxAmountMinor: 0,
+          },
+        ],
+        netTotalMinor: amount,
+        taxTotalMinor: 0,
+        grossTotalMinor: amount,
+      },
+      amount,
+      true,
+    )
     await expect(createZugferdXml(invoice)).rejects.toThrow(/nicht exakt/)
   })
 
   it('refuses a line total that cannot survive XML number serialization exactly', async () => {
     const net = 7100000000000001
-    const invoice = parseVerifiedInvoice({
-      ...mockInvoice,
-      lines: [
-        {
-          ...mockInvoice.lines[0],
-          quantity: net,
-          unitPriceMinor: 1,
-          netAmountMinor: net,
-          vatCategory: 'Z',
-          vatRateBasisPoints: 0,
-        },
-      ],
-      vatBreakdown: [
-        {
-          vatCategory: 'Z',
-          rateBasisPoints: 0,
-          taxableAmountMinor: net,
-          taxAmountMinor: 0,
-        },
-      ],
-      netTotalMinor: net,
-      taxTotalMinor: 0,
-      grossTotalMinor: net,
-    })
+    const invoice = reviewedSyntheticPayload(
+      {
+        ...mockInvoice,
+        lines: [
+          {
+            ...mockInvoice.lines[0],
+            quantity: net,
+            unitPriceMinor: 1,
+            netAmountMinor: net,
+            vatCategory: 'Z',
+            vatRateBasisPoints: 0,
+          },
+        ],
+        vatBreakdown: [
+          {
+            vatCategory: 'Z',
+            rateBasisPoints: 0,
+            taxableAmountMinor: net,
+            taxAmountMinor: 0,
+          },
+        ],
+        netTotalMinor: net,
+        taxTotalMinor: 0,
+        grossTotalMinor: net,
+      },
+      net,
+      true,
+    )
     await expect(createZugferdXml(invoice)).rejects.toThrow(/nicht exakt/)
   })
 

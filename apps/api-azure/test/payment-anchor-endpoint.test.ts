@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
 import { mockInvoice } from '../../../packages/invoice-core/src/mock-invoice'
+import { reviewedSyntheticPayload } from '../../../packages/invoice-core/test/reviewed-payload-fixture'
 import {
   extractZugferdXml,
   validateZugferdXml,
@@ -23,31 +24,36 @@ describe('payment anchors at the API boundary', () => {
       form.set('pdf', new Blob([Uint8Array.from(pdf).buffer]), 'synthetic.pdf')
       form.set(
         'invoice',
-        JSON.stringify({
-          ...mockInvoice,
-          issueDate: '2026-01-01',
-          payment: {
-            ...payment,
-            terms,
-            ...(mode === 'net-reviewed' ? { dueDate: '2026-01-31' } : {}),
-            conditions: {
-              discount: {
-                kind: 'relative',
-                days: 10,
-                percentBasisPoints: 200,
-                anchor: { kind: 'invoice-date', date: '2026-01-01' },
-              },
-              net: {
-                kind: 'relative',
-                days: 30,
-                anchor:
-                  mode === 'net-reviewed'
-                    ? { kind: 'invoice-date', date: '2026-01-01' }
-                    : { kind: 'unknown' },
+        JSON.stringify(
+          reviewedSyntheticPayload(
+            {
+              ...mockInvoice,
+              issueDate: '2026-01-01',
+              payment: {
+                ...payment,
+                terms,
+                ...(mode === 'net-reviewed' ? { dueDate: '2026-01-31' } : {}),
+                conditions: {
+                  discount: {
+                    kind: 'relative',
+                    days: 10,
+                    percentBasisPoints: 200,
+                    anchor: { kind: 'invoice-date', date: '2026-01-01' },
+                  },
+                  net: {
+                    kind: 'relative',
+                    days: 30,
+                    anchor:
+                      mode === 'net-reviewed'
+                        ? { kind: 'invoice-date', date: '2026-01-01' }
+                        : { kind: 'unknown' },
+                  },
+                },
               },
             },
-          },
-        }),
+            35700,
+          ),
+        ),
       )
       const result = await handleGenerateEInvoiceForm(
         form,

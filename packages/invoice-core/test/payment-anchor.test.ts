@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   confirmDraftField,
+  confirmPaymentReview,
   createInvoiceDraft,
   editDraftField,
   invalidateDerivedDueDate,
   netDueDateSuggestion,
-  parseVerifiedInvoice,
   paymentAnchorIssue,
   refreshPaymentConditions,
   selectedPaymentAnchor,
@@ -14,6 +14,7 @@ import {
   verifyInvoiceDraft,
 } from '../src/index'
 import { mockInvoice } from '../src/mock-invoice'
+import { reviewedSyntheticPayload } from './reviewed-payload-fixture'
 import { reviewedProfileDraft } from './reviewed-profile-fixture'
 
 const terms = 'innerhalb 10 Tagen 2 % Skonto, ansonsten 30 Tage netto'
@@ -110,21 +111,23 @@ describe('payment anchor review', () => {
         conditions: { net: { kind: 'relative', days: 30, anchor } },
       },
     })
-    expect(() => parseVerifiedInvoice(mockInvoice)).not.toThrow()
+    expect(() => reviewedSyntheticPayload(mockInvoice, 35700)).not.toThrow()
     expect(() =>
-      parseVerifiedInvoice(payload({ kind: 'unknown' })),
+      reviewedSyntheticPayload(payload({ kind: 'unknown' }), 35700),
     ).not.toThrow()
     expect(() =>
-      parseVerifiedInvoice(payload({ kind: 'receipt-date' })),
+      reviewedSyntheticPayload(payload({ kind: 'receipt-date' }), 35700),
     ).toThrow()
     expect(() =>
-      parseVerifiedInvoice(
+      reviewedSyntheticPayload(
         payload({ kind: 'invoice-date', date: '2020-01-01' }),
+        35700,
       ),
     ).toThrow()
     expect(() =>
-      parseVerifiedInvoice(
+      reviewedSyntheticPayload(
         payload({ kind: 'invoice-date', date: mockInvoice.issueDate }),
+        35700,
       ),
     ).not.toThrow()
   })
@@ -193,6 +196,8 @@ describe('payment anchor review', () => {
     }
     expect(() => verifyInvoiceDraft(draft)).toThrow(/Datum des Beginns/)
     draft.payment.conditions!.net = { ...net, status: 'user-confirmed' }
+    draft.payment.printedPayable = { value: 35700, status: 'user-edited' }
+    draft = confirmPaymentReview(draft)
     expect(() => verifyInvoiceDraft(draft)).not.toThrow()
   })
 })

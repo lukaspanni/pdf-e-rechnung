@@ -1,4 +1,5 @@
 import {
+  clearExportReviews,
   matchOccurrence,
   occurrenceSourceKey,
   reconcileVatOccurrences,
@@ -262,8 +263,13 @@ export function reconcileExtraction(
       ),
       reference: field(extracted.payment.reference, current.payment.reference),
       terms: field(extracted.payment.terms, current.payment.terms),
-      ...(current.payment.derivedDueDate ? { derivedDueDate: current.payment.derivedDueDate } : {}),
+      ...(current.payment.printedPayable
+        ? { printedPayable: current.payment.printedPayable }
+        : {}),
+      ...(current.payment.derivedDueDate
+        ? { derivedDueDate: current.payment.derivedDueDate }
+        : {}),
     },
   }
-  return refreshPaymentConditions(result, current)
+  return clearExportReviews(refreshPaymentConditions(result, current))
 }

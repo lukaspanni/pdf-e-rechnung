@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   confirmDraftField,
+  confirmPaymentReview,
   confirmRetainedVatCopy,
   createInvoiceDraft,
   parseVerifiedInvoice,
@@ -11,62 +12,114 @@ import {
   verifyInvoiceDraft,
 } from '../src/index'
 import { mockInvoice } from '../src/mock-invoice'
+import { reviewedSyntheticPayload } from './reviewed-payload-fixture'
 import { reviewedProfileDraft } from './reviewed-profile-fixture'
+import type { InvoiceDraft } from '../src/index'
+
+const withPaymentReview = (draft: InvoiceDraft, payable = 35700) =>
+  confirmPaymentReview({
+    ...draft,
+    payment: {
+      ...draft.payment,
+      printedPayable: { value: payable, status: 'user-edited' },
+    },
+  })
 
 describe('verifyInvoiceDraft', () => {
   it('requires actual terms or a date for positive payable without breaking legacy parsing', () => {
     const draft = reviewedProfileDraft()
     draft.dueDate = { status: 'missing' }
-    expect(validateInvoiceDraft(draft)).toContainEqual(expect.objectContaining({ path: 'payment.terms', severity: 'error' }))
+    expect(validateInvoiceDraft(draft)).toContainEqual(
+      expect.objectContaining({ path: 'payment.terms', severity: 'error' }),
+    )
     expect(() => verifyInvoiceDraft(draft)).toThrow(/BR-CO-25/)
     const { dueDate: _dueDate, ...payment } = mockInvoice.payment
-    expect(parseVerifiedInvoice({ ...mockInvoice, payment }).payment.dueDate).toBeUndefined()
+    expect(
+      reviewedSyntheticPayload({ ...mockInvoice, payment }, 35700).payment
+        .dueDate,
+    ).toBeUndefined()
     draft.payment.terms = { value: 'Sofort fällig', status: 'user-confirmed' }
-    expect(verifyInvoiceDraft(draft).payment.terms).toBe('Sofort fällig')
+    expect(verifyInvoiceDraft(withPaymentReview(draft)).payment.terms).toBe(
+      'Sofort fällig',
+    )
   })
   it('carries reviewed printed amounts and absolute terms without changing totals', () => {
     let draft = reviewedProfileDraft()
-    const terms = 'bis 10.01.2026 2 % Skonto Skontobetrag: 2,38 EUR Zahlbetrag mit Skonto: 116,62 EUR\nzahlbar bis 31.01.2026 netto Zahlbetrag ohne Skonto: 119,00 EUR'
+    const terms =
+      'bis 10.01.2026 2 % Skonto Skontobetrag: 7,14 EUR Zahlbetrag mit Skonto: 349,86 EUR\nzahlbar bis 31.01.2026 netto Zahlbetrag ohne Skonto: 357,00 EUR'
     draft.payment.terms = { value: terms, status: 'user-confirmed' }
     draft = refreshPaymentConditions(draft)
     expect(() => verifyInvoiceDraft(draft)).toThrow(/optionale/)
-    draft.payment.conditions!.discount = confirmDraftField(draft.payment.conditions!.discount!)
-    draft.payment.conditions!.net = confirmDraftField(draft.payment.conditions!.net!)
-    draft.payment.conditions!.discountAmountMinor = confirmDraftField(draft.payment.conditions!.discountAmountMinor!)
-    draft.payment.conditions!.discountedPayableAmountMinor = confirmDraftField(draft.payment.conditions!.discountedPayableAmountMinor!)
-    draft.payment.conditions!.netPayableAmountMinor = confirmDraftField(draft.payment.conditions!.netPayableAmountMinor!)
+    draft.payment.conditions!.discount = confirmDraftField(
+      draft.payment.conditions!.discount!,
+    )
+    draft.payment.conditions!.net = confirmDraftField(
+      draft.payment.conditions!.net!,
+    )
+    draft.payment.conditions!.discountAmountMinor = confirmDraftField(
+      draft.payment.conditions!.discountAmountMinor!,
+    )
+    draft.payment.conditions!.discountedPayableAmountMinor = confirmDraftField(
+      draft.payment.conditions!.discountedPayableAmountMinor!,
+    )
+    draft.payment.conditions!.netPayableAmountMinor = confirmDraftField(
+      draft.payment.conditions!.netPayableAmountMinor!,
+    )
     draft.dueDate = { value: '2026-01-31', status: 'user-confirmed' }
-    const invoice = verifyInvoiceDraft(draft)
+    const invoice = verifyInvoiceDraft(withPaymentReview(draft))
     expect(invoice.payment.conditions).toMatchObject({
-      discount: { kind: 'absolute', date: '2026-01-10', percentBasisPoints: 200 },
+      discount: {
+        kind: 'absolute',
+        date: '2026-01-10',
+        percentBasisPoints: 200,
+      },
       net: { kind: 'absolute', date: '2026-01-31' },
-      discountAmountMinor: 238, discountedPayableAmountMinor: 11662, netPayableAmountMinor: 11900,
+      discountAmountMinor: 714,
+      discountedPayableAmountMinor: 34986,
+      netPayableAmountMinor: 35700,
     })
     expect(invoice.grossTotalMinor).toBe(mockInvoice.grossTotalMinor)
-    expect(parseVerifiedInvoice(JSON.parse(JSON.stringify(invoice))).payment.conditions).toEqual(invoice.payment.conditions)
+    expect(
+      parseVerifiedInvoice(JSON.parse(JSON.stringify(invoice))).payment
+        .conditions,
+    ).toEqual(invoice.payment.conditions)
     draft.dueDate.value = '2026-01-10'
     expect(() => verifyInvoiceDraft(draft)).toThrow(/widersprechen/)
     draft.dueDate.value = '2026-01-31'
-    draft.payment.conditions!.discountAmountMinor.value = 239
+    draft.payment.conditions!.discountAmountMinor.value = 715
     expect(() => verifyInvoiceDraft(draft)).toThrow(/übereinstimmen/)
   })
   it('requires review of each parsed clause and retains accepted terms', () => {
     let draft = reviewedProfileDraft()
-    draft.payment.terms = { value: 'innerhalb 10 Tagen 2 % Skonto, ansonsten 30 Tage netto', status: 'user-confirmed' }
+    draft.payment.terms = {
+      value: 'innerhalb 10 Tagen 2 % Skonto, ansonsten 30 Tage netto',
+      status: 'user-confirmed',
+    }
     draft = refreshPaymentConditions(draft)
     expect(() => verifyInvoiceDraft(draft)).toThrow(/optionale/)
-    draft.payment.conditions!.discount = confirmDraftField(draft.payment.conditions!.discount!)
+    draft.payment.conditions!.discount = confirmDraftField(
+      draft.payment.conditions!.discount!,
+    )
     expect(() => verifyInvoiceDraft(draft)).toThrow(/optionale/)
-    draft.payment.conditions!.net = confirmDraftField(draft.payment.conditions!.net!)
-    const invoice = verifyInvoiceDraft(draft)
-    expect(parseVerifiedInvoice(JSON.parse(JSON.stringify(invoice))).payment).toMatchObject({
+    draft.payment.conditions!.net = confirmDraftField(
+      draft.payment.conditions!.net!,
+    )
+    const invoice = verifyInvoiceDraft(withPaymentReview(draft))
+    expect(
+      parseVerifiedInvoice(JSON.parse(JSON.stringify(invoice))).payment,
+    ).toMatchObject({
       terms: draft.payment.terms.value,
       conditions: {
-        discount: { days: 10, percentBasisPoints: 200, anchor: { kind: 'unknown' } },
+        discount: {
+          days: 10,
+          percentBasisPoints: 200,
+          anchor: { kind: 'unknown' },
+        },
         net: { days: 30, anchor: { kind: 'unknown' } },
       },
     })
-    draft.payment.terms.value = 'innerhalb 10 Tagen 3 % Skonto, ansonsten 30 Tage netto'
+    draft.payment.terms.value =
+      'innerhalb 10 Tagen 3 % Skonto, ansonsten 30 Tage netto'
     expect(() => verifyInvoiceDraft(draft)).toThrow(/übereinstimmen/)
     const changed = refreshPaymentConditions(draft)
     expect(changed.payment.conditions?.discount?.status).toBe('uncertain')
@@ -111,7 +164,9 @@ describe('verifyInvoiceDraft', () => {
     draft.payment.reference = set(mockInvoice.payment.reference!)
     draft.dueDate = set(mockInvoice.payment.dueDate!)
 
-    expect(verifyInvoiceDraft(draft)).toEqual(mockInvoice)
+    expect(verifyInvoiceDraft(withPaymentReview(draft))).toEqual(
+      expect.objectContaining(mockInvoice),
+    )
 
     const unit = draft.lines[0]!.unitCode
     draft.lines[0]!.unitCode = { status: 'missing' }
@@ -125,7 +180,9 @@ describe('verifyInvoiceDraft', () => {
     draft.lines[0]!.quantity.latestEvidenceMissing = true
     expect(() => verifyInvoiceDraft(draft)).toThrow(/erneut geprüft/)
     draft.lines[0]!.quantity = confirmDraftField(draft.lines[0]!.quantity)
-    expect(verifyInvoiceDraft(draft)).toEqual(mockInvoice)
+    expect(verifyInvoiceDraft(withPaymentReview(draft))).toEqual(
+      expect.objectContaining(mockInvoice),
+    )
 
     for (const role of ['seller', 'buyer'] as const) {
       draft[role].countryCode = {
@@ -135,7 +192,9 @@ describe('verifyInvoiceDraft', () => {
       }
       expect(() => verifyInvoiceDraft(draft)).toThrow()
       draft[role].countryCode = confirmDraftField(draft[role].countryCode)
-      expect(verifyInvoiceDraft(draft)).toEqual(mockInvoice)
+      expect(verifyInvoiceDraft(withPaymentReview(draft))).toEqual(
+        expect.objectContaining(mockInvoice),
+      )
     }
   })
 
@@ -175,7 +234,7 @@ describe('verifyInvoiceDraft', () => {
     expect(() => verifyInvoiceDraft(draft)).toThrow(/Seitenkopien/)
     draft.lines[2]!.reconciliationRequired = true
     draft = setDuplicatePageDecision(draft, 1, 2, 'collapsed')
-    expect(verifyInvoiceDraft(draft).lines).toHaveLength(2)
+    expect(verifyInvoiceDraft(withPaymentReview(draft)).lines).toHaveLength(2)
     expect(draft.lines[2]!.description.source).toMatchObject({
       page: 2,
       sourceItemIds: ['2:0'],
@@ -191,7 +250,9 @@ describe('verifyInvoiceDraft', () => {
       mockInvoice.vatBreakdown[0]!.taxableAmountMinor * 2
     draft.vatBreakdown[0]!.taxAmountMinor.value =
       mockInvoice.vatBreakdown[0]!.taxAmountMinor * 2
-    expect(verifyInvoiceDraft(draft).lines).toHaveLength(4)
+    expect(
+      verifyInvoiceDraft(withPaymentReview(draft, 71400)).lines,
+    ).toHaveLength(4)
   })
 
   it('requires an explicit, current VAT review after keeping a copy, even for earlier edits', () => {
@@ -257,7 +318,9 @@ describe('verifyInvoiceDraft', () => {
       draft,
       draft.vatBreakdown[0]!,
     )
-    expect(verifyInvoiceDraft(draft).lines).toHaveLength(4)
+    expect(
+      verifyInvoiceDraft(withPaymentReview(draft, 71400)).lines,
+    ).toHaveLength(4)
 
     const changedEvidence = structuredClone(draft)
     changedEvidence.vatBreakdown[0]!.taxAmountMinor.source!.sourceText =
@@ -289,7 +352,9 @@ describe('verifyInvoiceDraft', () => {
       draft,
       draft.vatBreakdown[0]!,
     )
-    expect(verifyInvoiceDraft(draft).lines).toHaveLength(4)
+    expect(
+      verifyInvoiceDraft(withPaymentReview(draft, 71400)).lines,
+    ).toHaveLength(4)
   })
 
   it('invalidates only the affected copy review and leaves non-copy VAT unchanged', () => {

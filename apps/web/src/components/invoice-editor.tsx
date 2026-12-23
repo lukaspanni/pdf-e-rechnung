@@ -3,6 +3,7 @@ import {
   confirmDraftField,
   editDraftField,
   invalidateDerivedDueDate,
+  invalidateExportReviews,
   matchOccurrence,
   parsePaymentConditions,
   paymentAnchorIssue,
@@ -84,8 +85,9 @@ export function InvoiceEditor({
     })
   }, [draft.lines])
   const applyUpdate = (change: (current: InvoiceDraft) => InvoiceDraft) => {
-    if (onUpdate) onUpdate(change)
-    else onChange(change(draft))
+    if (onUpdate)
+      onUpdate((current) => invalidateExportReviews(change(current)))
+    else onChange(invalidateExportReviews(change(draft)))
   }
   const update = (
     path: string,

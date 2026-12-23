@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
 import { mockInvoice } from '../../../packages/invoice-core/src/mock-invoice'
+import { reviewedSyntheticPayload } from '../../../packages/invoice-core/test/reviewed-payload-fixture'
 import { createLocalServer } from '../src/local-server'
 
 describe('local Node API', () => {
@@ -30,7 +31,10 @@ describe('local Node API', () => {
       new Blob([sourcePdf], { type: 'application/pdf' }),
       'source.pdf',
     )
-    form.set('invoice', JSON.stringify(mockInvoice))
+    form.set(
+      'invoice',
+      JSON.stringify(reviewedSyntheticPayload(mockInvoice, 35700)),
+    )
 
     const response = await fetch(
       `http://127.0.0.1:${address.port}/api/einvoices/generate`,

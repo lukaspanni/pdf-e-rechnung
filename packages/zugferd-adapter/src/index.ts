@@ -42,7 +42,7 @@ import {
 } from '@stafyniaksacha/facturx/models'
 import { check, extract, generate, invoiceToXml, xmlToInvoice } from '@stafyniaksacha/facturx'
 import { PDFDocument } from 'pdf-lib'
-import { paymentDeadlineRequired } from '@app/invoice-core'
+import { parseVerifiedInvoice, paymentDeadlineRequired } from '@app/invoice-core'
 import type { VatCategory, VerifiedInvoice } from '@app/invoice-core'
 
 const EN16931_GUIDELINE = 'urn:cen.eu:en16931:2017'
@@ -248,6 +248,7 @@ export async function generateZugferdPdf(
   pdf: Uint8Array,
   invoice: VerifiedInvoice,
 ) {
+  invoice = parseVerifiedInvoice(invoice)
   // CEN artefacts >= 1.3.16 omit BR-CO-25; the published EN text and
   // recipient profiles still require it. Check generated invoice semantics.
   if (paymentDeadlineRequired(invoice.grossTotalMinor, invoice.payment.dueDate, invoice.payment.terms))
@@ -285,6 +286,7 @@ export class ZugferdRepresentationError extends Error {
 }
 
 export async function createZugferdXml(invoice: VerifiedInvoice) {
+  invoice = parseVerifiedInvoice(invoice)
   return (await invoiceToXml(toFacturxInvoice(invoice))).toString()
 }
 

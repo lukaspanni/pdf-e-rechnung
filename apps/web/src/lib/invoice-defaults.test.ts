@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   confirmDraftField,
+  confirmPaymentReview,
   createInvoiceDraft,
   editDraftField,
   verifyInvoiceDraft,
@@ -80,7 +81,7 @@ describe('invoice suggestions', () => {
   })
 
   it('blocks export independently for each unconfirmed suggestion', () => {
-    const draft = reviewedProfileDraft()
+    let draft = reviewedProfileDraft()
     const set = <T>(value: T) => ({ value, status: 'user-confirmed' as const })
     draft.seller = {
       name: set(mockInvoice.seller.name),
@@ -92,13 +93,16 @@ describe('invoice suggestions', () => {
     }
     draft.payment.iban = set(mockInvoice.payment.iban)
     draft.payment.bic = set(mockInvoice.payment.bic ?? '')
+    draft.payment.printedPayable = set(35700)
+    draft = confirmPaymentReview(draft)
     expect(() => verifyInvoiceDraft(draft)).not.toThrow()
     draft.issueDate = { status: 'missing' }
     draft.lines[0]!.unitCode = { status: 'missing' }
     draft.lines[0]!.vatRateBasisPoints = { status: 'missing' }
-    const result = applyInvoiceDefaults(draft, settings, mockInvoice.issueDate)
+    let result = applyInvoiceDefaults(draft, settings, mockInvoice.issueDate)
     expect(() => verifyInvoiceDraft(result)).toThrow()
     result.issueDate = confirmDraftField(result.issueDate)
+    result = confirmPaymentReview(result)
     expect(() => verifyInvoiceDraft(result)).toThrow()
     result.lines[0]!.unitCode = confirmDraftField(result.lines[0]!.unitCode)
     expect(() => verifyInvoiceDraft(result)).toThrow()
