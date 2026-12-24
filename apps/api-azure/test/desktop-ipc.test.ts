@@ -40,6 +40,7 @@ function runSidecar(
         stdio: ['pipe', 'pipe', 'pipe'],
         env: {
           ...process.env,
+          EINVOICE_PDFA_ENABLED: process.env['EINVOICE_PDFA_ENABLED'] ?? 'true',
           EINVOICE_DESKTOP_RESOURCE_DIR:
             resourceDirectory ?? process.env['DESKTOP_TEST_RESOURCE_DIR'],
           ...(missingValidator
@@ -84,7 +85,10 @@ describe('desktop private pipe protocol', () => {
     )
     const responses = await Promise.all([runSidecar(input), runSidecar(input)])
     for (const response of responses) {
-      if (
+      if (process.env['EINVOICE_PDFA_ENABLED'] === 'false') {
+        expect(response.readUInt16BE()).toBe(200)
+        expect(response.subarray(2, 7).toString()).toBe('%PDF-')
+      } else if (
         process.env['EINVOICE_VERAPDF_JAR'] &&
         process.env['EINVOICE_JAVA_EXECUTABLE']
       ) {
@@ -100,23 +104,28 @@ describe('desktop private pipe protocol', () => {
     }
   }, 30_000)
 
-  it('fails closed when the validator is unavailable', async () => {
-    const source = await PDFDocument.create()
-    source.addPage()
-    const pdf = await source.save()
-    const input = request(
-      JSON.stringify(await reviewSyntheticPdf(reviewedProfileInvoice(), pdf)),
-      pdf,
-    )
-    const response = await runSidecar(input, undefined, true)
-    expect(response.readUInt16BE()).toBe(503)
-    expect(JSON.parse(response.subarray(2).toString())).toMatchObject({
-      error: { code: 'PDFA_VALIDATION_UNAVAILABLE' },
-    })
-  }, 30_000)
+  it.skipIf(process.env['EINVOICE_PDFA_ENABLED'] === 'false')(
+    'fails closed when the validator is unavailable',
+    async () => {
+      const source = await PDFDocument.create()
+      source.addPage()
+      const pdf = await source.save()
+      const input = request(
+        JSON.stringify(await reviewSyntheticPdf(reviewedProfileInvoice(), pdf)),
+        pdf,
+      )
+      const response = await runSidecar(input, undefined, true)
+      expect(response.readUInt16BE()).toBe(503)
+      expect(JSON.parse(response.subarray(2).toString())).toMatchObject({
+        error: { code: 'PDFA_VALIDATION_UNAVAILABLE' },
+      })
+    },
+    30_000,
+  )
 
   it.skipIf(
-    !process.env['EINVOICE_VERAPDF_JAR'] ||
+    process.env['EINVOICE_PDFA_ENABLED'] === 'false' ||
+      !process.env['EINVOICE_VERAPDF_JAR'] ||
       !process.env['EINVOICE_JAVA_EXECUTABLE'],
   )(
     'rejects a final PDF with a non-embedded font',

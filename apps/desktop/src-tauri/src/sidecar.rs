@@ -64,8 +64,10 @@ pub fn generate(
 
 fn sidecar_command(executable: &Path, resource: &Path) -> Command {
     let mut command = Command::new(executable);
+    let pdfa_enabled = resource.join("pdfa/validation-enabled.txt").is_file();
     command
         .arg("--desktop-ipc")
+        .env("EINVOICE_PDFA_ENABLED", pdfa_enabled.to_string())
         .env("EINVOICE_DESKTOP_RESOURCE_DIR", resource)
         .env(
             "EINVOICE_JAVA_EXECUTABLE",

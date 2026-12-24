@@ -22,7 +22,7 @@ export async function handleGenerateEInvoiceForm(
   form: FormData,
   logger: Logger,
   now?: () => Date,
-  pdfaValidator: PdfaValidator = validatePdfa,
+  pdfaValidator: PdfaValidator | null = validatePdfa,
 ): Promise<EndpointResult> {
   const pdfPart = form.get('pdf')
   const invoicePart = form.get('invoice')

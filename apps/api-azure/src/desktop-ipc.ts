@@ -46,7 +46,12 @@ export async function serveDesktopIpc(): Promise<void> {
       }),
       'invoice.pdf',
     )
-    const result = await handleGenerateEInvoiceForm(form, logger)
+    const result = await handleGenerateEInvoiceForm(
+      form,
+      logger,
+      undefined,
+      process.env['EINVOICE_PDFA_ENABLED'] === 'true' ? undefined : null,
+    )
     writeResponse(result.status, result.body)
   } catch {
     writeResponse(

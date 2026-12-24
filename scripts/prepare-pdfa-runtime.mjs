@@ -50,6 +50,23 @@ if (
   )
 }
 
+if (process.env.EINVOICE_INCLUDE_PDFA !== 'true') {
+  await rm(target, { recursive: true, force: true })
+  await mkdir(target, { recursive: true })
+  await writeFile(join(target, 'validation-disabled.txt'), '')
+  console.log('PDF/A validation disabled; veraPDF and Java will not be bundled')
+  process.exit(0)
+}
+
+if (process.env.EINVOICE_INCLUDE_PDFA === 'true') {
+  try {
+    await access(join(target, 'validation-disabled.txt'))
+    await rm(target, { recursive: true, force: true })
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+}
+
 try {
   await access(target)
   const marker = await readFile(join(target, 'version.txt'), 'utf8')
@@ -123,6 +140,7 @@ try {
       join(bundle, 'runtime'),
     ])
     await writeFile(join(bundle, 'version.txt'), `${version}\n`)
+    await writeFile(join(bundle, 'validation-enabled.txt'), '')
     await cp(bundle, target, {
       recursive: true,
       force: false,

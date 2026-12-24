@@ -1,18 +1,26 @@
 name: Windows installer
 
 on:
-  pull_request:
-  push:
-    branches: [main]
-    tags: ['v*']
   workflow_dispatch:
-
-permissions:
-  contents: read
+    inputs:
+      version:
+        description: Release version (without the v prefix)
+        required: true
+        type: string
+      include_pdfa:
+        description: Bundle veraPDF and Java, and enforce PDF/A-3b validation
+        required: true
+        type: boolean
+        default: false
 
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: read
+    env:
+      EINVOICE_INCLUDE_PDFA: ${{ inputs.include_pdfa }}
+      RELEASE_VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,21 +29,25 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-java@v4
+        if: inputs.include_pdfa
         with:
           distribution: temurin
           java-version: '21'
       - uses: dtolnay/rust-toolchain@stable
-      - name: Check release tag
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Set release version
         shell: pwsh
         run: |
-          $version = (Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-          if ($env:GITHUB_REF_NAME -cne "v$version") { throw "Tag does not match the desktop version" }
+          if ($env:RELEASE_VERSION -notmatch '^\d+\.\d+\.\d+([-.][0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$') { throw "Invalid release version" }
+          $configPath = 'apps/desktop/src-tauri/tauri.conf.json'
+          $config = Get-Content $configPath -Raw | ConvertFrom-Json
+          $config.version = $env:RELEASE_VERSION
+          $config | ConvertTo-Json -Depth 100 | Set-Content $configPath
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - name: Build NSIS installer
         run: pnpm --filter @app/desktop tauri build --bundles nsis
       - name: Test desktop and bundled PDF/A validator
+        if: inputs.include_pdfa
         shell: pwsh
         run: |
           $base = Join-Path $env:GITHUB_WORKSPACE 'apps/desktop/src-tauri/target/release'
@@ -49,6 +61,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test desktop without PDF/A runtime
+        if: ${{ !inputs.include_pdfa }}
+        shell: pwsh
+        run: |
+          $base = Join-Path $env:GITHUB_WORKSPACE 'apps/desktop/src-tauri/target/release'
+          if (Test-Path (Join-Path $base 'pdfa/runtime/bin/java.exe')) { throw "Java runtime was bundled with PDF/A disabled" }
+          if (Test-Path (Join-Path $base 'pdfa/verapdf/bin/cli-1.30.4.jar')) { throw "veraPDF was bundled with PDF/A disabled" }
+          $env:EINVOICE_PDFA_ENABLED = 'false'
+          $env:DESKTOP_TEST_EXECUTABLE = Join-Path $base 'einvoice-api.exe'
+          $env:DESKTOP_TEST_RESOURCE_DIR = $base
+          pnpm exec vitest run apps/api-azure/test/desktop-ipc.test.ts --environment node
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-nsis-installer
@@ -56,7 +82,6 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -66,13 +91,14 @@ jobs:
         with:
           name: windows-nsis-installer
           path: installer
-      - name: Publish GitHub release
+      - name: Publish GitHub release and tag
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG_NAME: ${{ github.ref_name }}
+          RELEASE_VERSION: ${{ inputs.version }}
         run: |
-          args=(--verify-tag --title "$TAG_NAME" --generate-notes)
-          version_without_build=${TAG_NAME%%+*}
+          tag="v$RELEASE_VERSION"
+          args=(--target "$GITHUB_SHA" --title "$tag" --generate-notes)
+          version_without_build=${RELEASE_VERSION%%+*}
           if [[ "$version_without_build" == *-* ]]; then args+=(--prerelease); fi
-          gh release create "$TAG_NAME" installer/*-setup.exe "${args[@]}"
+          gh release create "$tag" installer/*-setup.exe "${args[@]}"
