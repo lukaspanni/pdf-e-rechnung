@@ -41,7 +41,8 @@ export async function generateEInvoice(
   request: GenerateEInvoiceRequest,
   logger: Logger,
   now: () => Date = () => new Date(),
-  validatePdfa: PdfaValidator = () => Promise.resolve({ kind: 'unavailable' }),
+  validatePdfa: PdfaValidator | null = () =>
+    Promise.resolve({ kind: 'unavailable' }),
 ): Promise<GenerateEInvoiceResult> {
   const parsed = generateEInvoiceRequestSchema.safeParse(request)
   if (!parsed.success) {
@@ -59,7 +60,10 @@ export async function generateEInvoice(
   try {
     await assertSourcePdfIdentity(sourcePdf, parsed.data.invoice)
   } catch {
-    throw new EInvoiceServiceError('INVALID_INVOICE', 'Die PDF stimmt nicht mit der geprüften Quelldatei überein oder ihre Identität ist nicht verfügbar. PDF erneut öffnen und prüfen.')
+    throw new EInvoiceServiceError(
+      'INVALID_INVOICE',
+      'Die PDF stimmt nicht mit der geprüften Quelldatei überein oder ihre Identität ist nicht verfügbar. PDF erneut öffnen und prüfen.',
+    )
   }
   const startedAt = now()
   // Keep invoice identifiers out of operational logs.
@@ -84,14 +88,14 @@ export async function generateEInvoice(
         'Generated invoice values did not survive the PDF round trip.',
       )
     }
-    const pdfa = await validatePdfa(pdf)
-    if (pdfa.kind === 'unavailable') {
+    const pdfa = validatePdfa ? await validatePdfa(pdf) : undefined
+    if (pdfa?.kind === 'unavailable') {
       throw new EInvoiceServiceError(
         'PDFA_VALIDATION_UNAVAILABLE',
         'Die PDF/A-3b-Prüfung ist nicht verfügbar. Die Rechnung wurde nicht exportiert.',
       )
     }
-    if (pdfa.kind === 'noncompliant') {
+    if (pdfa?.kind === 'noncompliant') {
       throw new EInvoiceServiceError(
         'VALIDATION_FAILED',
         'Die erzeugte Rechnung ist nicht PDF/A-3b-konform. Bitte verwenden Sie eine geeignete PDF/A-Vorlage.',

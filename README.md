@@ -36,11 +36,12 @@ Factur-X library is isolated in `@app/zugferd-adapter`. Replacing Azure later
 means implementing a new platform adapter, not changing invoice generation.
 
 Generation is stateless: a verified invoice and source PDF enter memory, and a
-PDF with embedded EN 16931 XML is returned only after XML checks and an
-independent PDF/A-3b validation of the **final PDF**. Validation fails closed:
-nonconforming PDFs and validator failures prevent export. Input PDFs are not
-converted; use a suitable PDF/A source. A PDF/A pass alone does not establish
-full ZUGFeRD conformance or visual/XML agreement.
+PDF with embedded EN 16931 XML is returned only after XML checks and, when
+configured, an independent PDF/A-3b validation of the **final PDF**. When
+PDF/A validation is enabled, it fails closed: nonconforming PDFs and validator
+failures prevent export. Input PDFs are not converted; use a suitable PDF/A
+source. A PDF/A pass alone does not establish full ZUGFeRD conformance or
+visual/XML agreement.
 The Flex Consumption Terraform config uses
 512 MB instances and configures no Always Ready instances. Its storage account
 is limited to Functions deployment/runtime infrastructure, not invoice data;
@@ -104,11 +105,12 @@ Bun sidecar for each export, communicating through Tauri IPC and process pipes.
 Desktop exports do not use the HTTP server or port 7071. Bun compiles the backend
 and runtime into a target-specific executable, including for cross-compilation;
 the build also packages the XML validation schemas. Bun and Rust are required.
-The build additionally requires a JDK 21 with `jlink`; it downloads the pinned
-veraPDF 1.30.4 installer and verifies its SHA-256 before building a bundled Java
-runtime and validator. For offline builds, set `EINVOICE_VERAPDF_INSTALLER` to
-the previously downloaded installer ZIP. First build requires network access
-unless that file is provided.
+With `EINVOICE_INCLUDE_PDFA=true`, the build requires a JDK 21 with `jlink`; it
+downloads the pinned veraPDF 1.30.4 installer and verifies its SHA-256 before
+building a bundled Java runtime and validator. Otherwise, PDF/A validation and
+its veraPDF/Java dependencies are omitted. For offline builds with validation
+enabled, set `EINVOICE_VERAPDF_INSTALLER` to the previously downloaded installer
+ZIP. First enabled build requires network access unless that file is provided.
 
 veraPDF is distributed under MPL-2.0 or GPL-3.0-or-later; its source and
 licenses are available at [veraPDF/veraPDF-apps](https://github.com/veraPDF/veraPDF-apps/tree/v1.30.4).
@@ -122,11 +124,12 @@ pnpm desktop:build # release bundle
 
 Press F12 in the desktop app to open WebView DevTools.
 
-The Windows installer workflow builds an NSIS artifact for pull requests and
-publishes a GitHub release when a `v<version>` tag matching the Tauri version is
-pushed. Prerelease versions publish as GitHub prereleases; a public prerelease
-is not private. Code signing is not configured, so Windows may warn about the
-unsigned installer.
+The desktop release workflow is started manually with a release version and
+an `include_pdfa` choice. It builds a Windows NSIS installer and a macOS ARM64
+DMG, sets the Tauri version from the input, then creates the `v<version>` tag
+and GitHub release. Prerelease versions publish as GitHub prereleases; a public
+prerelease is not private. Code signing and notarization are not configured,
+so Windows and macOS may warn about or block the unsigned downloads.
 
 ## Azure infrastructure with Terraform / OpenTofu
 
