@@ -40,4 +40,40 @@ describe('PDF source coordinates', () => {
 
     expect(boxes).toHaveLength(2)
   })
+
+  it('resolves a split address only on its representative page', () => {
+    const first = { x: 10, y: 30, width: 40, height: 10 }
+    const postal = { x: 10, y: 15, width: 25, height: 10 }
+    const city = { x: 38, y: 15, width: 35, height: 10 }
+    const boxes = findSourceBoxes(
+      {
+        pages: [
+          {
+            number: 1,
+            textItems: [
+              { id: '1:name', text: 'Example GmbH', boundingBox: first },
+              { id: '1:postal', text: '75001', boundingBox: postal },
+              { id: '1:city', text: 'Paris', boundingBox: city },
+            ],
+          },
+          {
+            number: 2,
+            textItems: [
+              {
+                id: '2:name',
+                text: 'Example GmbH',
+                boundingBox: { ...first, x: 200 },
+              },
+            ],
+          },
+        ],
+      },
+      {
+        page: 1,
+        sourceText: 'Example GmbH\n75001 Paris',
+        sourceItemIds: ['1:name', '1:postal', '1:city', '2:name'],
+      },
+    )
+    expect(boxes).toEqual([first, postal, city])
+  })
 })

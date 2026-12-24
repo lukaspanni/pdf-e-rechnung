@@ -242,7 +242,7 @@ catalogs:
       version: 4.1.11
 
 patchedDependencies:
-  '@stafyniaksacha/facturx@0.6.1': 10adc52acced86fd36f6eb1196c03aca34795e2e7acd53eb91edd40f0d054158
+  '@stafyniaksacha/facturx@0.6.1': a534a1f021ee7562b991c9ecdc288f6ad8d358702e0dfd41d5b6e00d0fac6a7a
 
 importers:
 
@@ -283,7 +283,7 @@ importers:
         version: 4.16.5
       '@stafyniaksacha/facturx':
         specifier: ^0.6.1
-        version: 0.6.1(patch_hash=10adc52acced86fd36f6eb1196c03aca34795e2e7acd53eb91edd40f0d054158)
+        version: 0.6.1(patch_hash=a534a1f021ee7562b991c9ecdc288f6ad8d358702e0dfd41d5b6e00d0fac6a7a)
       pdf-lib:
         specifier: ^1.17.1
         version: 1.17.1
@@ -476,7 +476,7 @@ importers:
         version: link:../invoice-core
       '@stafyniaksacha/facturx':
         specifier: ^0.6.1
-        version: 0.6.1(patch_hash=10adc52acced86fd36f6eb1196c03aca34795e2e7acd53eb91edd40f0d054158)
+        version: 0.6.1(patch_hash=a534a1f021ee7562b991c9ecdc288f6ad8d358702e0dfd41d5b6e00d0fac6a7a)
       pdf-lib:
         specifier: ^1.17.1
         version: 1.17.1
@@ -4066,7 +4066,7 @@ snapshots:
 
   '@rolldown/pluginutils@1.0.1': {}
 
-  '@stafyniaksacha/facturx@0.6.1(patch_hash=10adc52acced86fd36f6eb1196c03aca34795e2e7acd53eb91edd40f0d054158)':
+  '@stafyniaksacha/facturx@0.6.1(patch_hash=a534a1f021ee7562b991c9ecdc288f6ad8d358702e0dfd41d5b6e00d0fac6a7a)':
     dependencies:
       '@pdf-lib/fontkit': 1.1.1
       citty: 0.2.2

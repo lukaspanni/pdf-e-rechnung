@@ -1,6 +1,9 @@
 import { generateEInvoiceRequestSchema } from '@app/api-contract'
+import { assertSourcePdfIdentity } from '@app/invoice-core'
 import {
+  ZugferdRepresentationError,
   ZugferdValidationError,
+  createZugferdXml,
   extractZugferdXml,
   generateZugferdPdf,
   validateZugferdXml,
@@ -15,6 +18,13 @@ export interface Logger {
   info: (message: string, context?: Record<string, unknown>) => void
   error: (message: string, context?: Record<string, unknown>) => void
 }
+
+export type PdfaValidationResult =
+  | { kind: 'compliant' }
+  | { kind: 'noncompliant'; clauses: Array<string> }
+  | { kind: 'unavailable' }
+
+export type PdfaValidator = (pdf: Uint8Array) => Promise<PdfaValidationResult>
 
 export class EInvoiceServiceError extends Error {
   constructor(
@@ -31,6 +41,7 @@ export async function generateEInvoice(
   request: GenerateEInvoiceRequest,
   logger: Logger,
   now: () => Date = () => new Date(),
+  validatePdfa: PdfaValidator = () => Promise.resolve({ kind: 'unavailable' }),
 ): Promise<GenerateEInvoiceResult> {
   const parsed = generateEInvoiceRequestSchema.safeParse(request)
   if (!parsed.success) {
@@ -43,12 +54,19 @@ export async function generateEInvoice(
     )
   }
 
+  // Keep the checked bytes stable across asynchronous validation and generation.
+  const sourcePdf = Uint8Array.from(parsed.data.pdf)
+  try {
+    await assertSourcePdfIdentity(sourcePdf, parsed.data.invoice)
+  } catch {
+    throw new EInvoiceServiceError('INVALID_INVOICE', 'Die PDF stimmt nicht mit der geprüften Quelldatei überein oder ihre Identität ist nicht verfügbar. PDF erneut öffnen und prüfen.')
+  }
   const startedAt = now()
   // Keep invoice identifiers out of operational logs.
   logger.info('Generating EN 16931 e-invoice')
 
   try {
-    const pdf = await generateZugferdPdf(parsed.data.pdf, parsed.data.invoice)
+    const pdf = await generateZugferdPdf(sourcePdf, parsed.data.invoice)
     const xml = await extractZugferdXml(pdf)
     const validation = await validateZugferdXml(xml)
     if (!validation.valid) {
@@ -58,14 +76,26 @@ export async function generateEInvoice(
         validation.errors,
       )
     }
-    const gross = parsed.data.invoice.grossTotalMinor / 100
-    if (
-      !xml.includes(parsed.data.invoice.number) ||
-      (!xml.includes(String(gross)) && !xml.includes(gross.toFixed(2)))
-    ) {
+    // Compare the entire embedded XML with the deterministic serialization, not
+    // raw substring matches (which fail for escaped text and miss wrong paths).
+    if (xml !== (await createZugferdXml(parsed.data.invoice))) {
       throw new EInvoiceServiceError(
         'VALIDATION_FAILED',
         'Generated invoice values did not survive the PDF round trip.',
+      )
+    }
+    const pdfa = await validatePdfa(pdf)
+    if (pdfa.kind === 'unavailable') {
+      throw new EInvoiceServiceError(
+        'PDFA_VALIDATION_UNAVAILABLE',
+        'Die PDF/A-3b-Prüfung ist nicht verfügbar. Die Rechnung wurde nicht exportiert.',
+      )
+    }
+    if (pdfa.kind === 'noncompliant') {
+      throw new EInvoiceServiceError(
+        'VALIDATION_FAILED',
+        'Die erzeugte Rechnung ist nicht PDF/A-3b-konform. Bitte verwenden Sie eine geeignete PDF/A-Vorlage.',
+        pdfa.clauses.map((clause) => `PDF/A-3b: ${clause}`),
       )
     }
     logger.info('Generated EN 16931 e-invoice', {
@@ -81,10 +111,11 @@ export async function generateEInvoice(
         error.errors,
       )
     }
-    const diagnostic =
-      error instanceof Error ? error.message : 'Unknown failure'
+    if (error instanceof ZugferdRepresentationError)
+      throw new EInvoiceServiceError('VALIDATION_FAILED', error.message)
+    // Third-party error messages can contain invoice or PDF content.
     logger.error('E-invoice generation failed', {
-      diagnostic,
+      diagnostic: 'Unexpected generation error',
     })
     throw new EInvoiceServiceError(
       'GENERATION_FAILED',

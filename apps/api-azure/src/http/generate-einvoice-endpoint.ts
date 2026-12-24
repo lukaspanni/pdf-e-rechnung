@@ -1,7 +1,8 @@
 import { parseGenerateEInvoiceRequest } from '@app/api-contract'
 import { EInvoiceServiceError, generateEInvoice } from '@app/einvoice-service'
+import { validatePdfa } from '../pdfa-validator'
 import { maxUploadBytes, uploadTooLargeResponse } from './upload-limit'
-import type { Logger } from '@app/einvoice-service'
+import type { Logger, PdfaValidator } from '@app/einvoice-service'
 
 type ValidationIssue = { path: Array<PropertyKey>; message: string }
 
@@ -21,6 +22,7 @@ export async function handleGenerateEInvoiceForm(
   form: FormData,
   logger: Logger,
   now?: () => Date,
+  pdfaValidator: PdfaValidator = validatePdfa,
 ): Promise<EndpointResult> {
   const pdfPart = form.get('pdf')
   const invoicePart = form.get('invoice')
@@ -65,7 +67,12 @@ export async function handleGenerateEInvoiceForm(
   }
 
   try {
-    const result = await generateEInvoice(generationRequest, logger, now)
+    const result = await generateEInvoice(
+      generationRequest,
+      logger,
+      now,
+      pdfaValidator,
+    )
     return {
       status: 200,
       headers: {
@@ -76,6 +83,11 @@ export async function handleGenerateEInvoiceForm(
     }
   } catch (error) {
     if (error instanceof EInvoiceServiceError) {
+      if (error.code === 'PDFA_VALIDATION_UNAVAILABLE') {
+        return json(503, {
+          error: { code: error.code, message: error.message },
+        })
+      }
       if (error.code === 'GENERATION_FAILED') {
         return json(500, {
           error: {
@@ -93,7 +105,7 @@ export async function handleGenerateEInvoiceForm(
       })
     }
     logger.error('Unhandled invoice generation error', {
-      error: error instanceof Error ? error.message : 'Unknown failure',
+      diagnostic: 'Unexpected endpoint error',
     })
     return json(500, {
       error: {

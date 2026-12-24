@@ -1,0 +1,78 @@
+name: Windows installer
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check release tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $version = (Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_NAME -cne "v$version") { throw "Tag does not match the desktop version" }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - name: Build NSIS installer
+        run: pnpm --filter @app/desktop tauri build --bundles nsis
+      - name: Test desktop and bundled PDF/A validator
+        shell: pwsh
+        run: |
+          $base = Join-Path $env:GITHUB_WORKSPACE 'apps/desktop/src-tauri/target/release'
+          $env:EINVOICE_VERAPDF_JAR = Join-Path $base 'pdfa/verapdf/bin/cli-1.30.4.jar'
+          $env:EINVOICE_JAVA_EXECUTABLE = Join-Path $base 'pdfa/runtime/bin/java.exe'
+          $env:DESKTOP_TEST_EXECUTABLE = Join-Path $base 'einvoice-api.exe'
+          $env:DESKTOP_TEST_RESOURCE_DIR = $base
+          pnpm exec vitest run apps/api-azure/test/pdfa-integration.test.ts --environment node
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm exec vitest run apps/api-azure/test/desktop-ipc.test.ts --environment node
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-nsis-installer
+          path: apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-nsis-installer
+          path: installer
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          args=(--verify-tag --title "$TAG_NAME" --generate-notes)
+          version_without_build=${TAG_NAME%%+*}
+          if [[ "$version_without_build" == *-* ]]; then args+=(--prerelease); fi
+          gh release create "$TAG_NAME" installer/*-setup.exe "${args[@]}"

@@ -1,7 +1,34 @@
+import { useState } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { createInvoiceDraft } from '@app/invoice-core'
+import {
+  mapExtractionResultToDraft,
+  runInvoiceExtraction,
+} from '@app/invoice-extraction'
 import { InvoiceEditor } from './invoice-editor'
+import type { InvoiceDraft } from '@app/invoice-core'
+import { reconcileExtraction } from '@/lib/reconcile-extraction'
+
+function StatefulEditor({
+  initialDraft,
+  onDraftChange,
+}: {
+  initialDraft: InvoiceDraft
+  onDraftChange: (draft: InvoiceDraft) => void
+}) {
+  const [draft, setDraft] = useState(initialDraft)
+  return (
+    <InvoiceEditor
+      draft={draft}
+      onChange={(next) => {
+        onDraftChange(next)
+        setDraft(next)
+      }}
+    />
+  )
+}
 
 describe('InvoiceEditor', () => {
   it('gives rendered form controls unique ids and names', () => {
@@ -89,6 +116,54 @@ describe('InvoiceEditor', () => {
     ).not.toHaveAttribute('title')
   })
 
+  it('navigates to the value box for a separately labelled invoice number', async () => {
+    const result = await runInvoiceExtraction({
+      pages: [
+        {
+          number: 1,
+          textItems: [
+            {
+              id: 'value',
+              text: 'INV-42',
+              boundingBox: { x: 100, y: 200, width: 40, height: 10 },
+            },
+            {
+              id: 'label',
+              text: 'Invoice No.',
+              boundingBox: { x: 10, y: 200, width: 60, height: 10 },
+            },
+          ],
+        },
+      ],
+    })
+    const draft = mapExtractionResultToDraft(result)
+    const viewerController = {
+      clearHighlights: vi.fn(),
+      highlightSources: vi.fn(),
+      scrollToSource: vi.fn(),
+    }
+    render(
+      <InvoiceEditor
+        draft={draft}
+        onChange={vi.fn()}
+        viewerController={viewerController}
+      />,
+    )
+
+    fireEvent.focus(screen.getByLabelText('Rechnungsnummer'))
+    expect(draft.number.source).toMatchObject({
+      sourceText: 'INV-42',
+      sourceItemIds: ['value'],
+      boundingBox: { x: 100, y: 200, width: 40, height: 10 },
+    })
+    expect(viewerController.highlightSources).toHaveBeenCalledWith([
+      draft.number.source,
+    ])
+    expect(viewerController.scrollToSource).toHaveBeenCalledWith(
+      draft.number.source,
+    )
+  })
+
   it('marks reviewer input as edited and adds a line', () => {
     const draft = createInvoiceDraft()
     const onChange = vi.fn()
@@ -112,7 +187,9 @@ describe('InvoiceEditor', () => {
     const onChange = vi.fn()
     render(<InvoiceEditor draft={draft} onChange={onChange} />)
 
-    const confirmButton = screen.getByRole('button', { name: 'Bestätigen' })
+    const confirmButton = screen.getByRole('button', {
+      name: 'Bestätigen: Rechnungsnummer',
+    })
     expect(confirmButton.closest('label')).toBeNull()
     fireEvent.click(confirmButton)
 
@@ -128,7 +205,9 @@ describe('InvoiceEditor', () => {
     const onChange = vi.fn()
     render(<InvoiceEditor draft={draft} onChange={onChange} />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Bestätigen' }))
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Bestätigen: Rechnungsnummer' }),
+    )
 
     expect(onChange.mock.calls[0]?.[0].number.status).toBe('user-confirmed')
     const completedItem = screen.getByRole('button', {
@@ -141,6 +220,7 @@ describe('InvoiceEditor', () => {
   it('reindexes completed review items when an earlier invoice line is removed', () => {
     const draft = createInvoiceDraft()
     const reviewLine = (description: string) => ({
+      occurrence: { page: 1, sourceItemIds: [description] },
       description: { value: description, status: 'extracted' as const },
       quantity: { value: 1, status: 'missing' as const },
       unitCode: { value: 'C62', status: 'missing' as const },
@@ -228,6 +308,179 @@ describe('InvoiceEditor', () => {
     expect(quantity).toHaveAttribute('step', 'any')
     fireEvent.change(quantity, { target: { value: '1.5' } })
     expect(onChange.mock.calls[0]?.[0].lines[0]?.quantity.value).toBe(1.5)
+  })
+
+  it('keeps decimal monetary input intact while typing and pasting', async () => {
+    const draft = createInvoiceDraft()
+    draft.lines = [
+      {
+        description: { value: 'Synthetic service', status: 'extracted' },
+        quantity: { value: 1, status: 'extracted' },
+        unitCode: { value: 'C62', status: 'extracted' },
+        unitPriceMinor: {
+          value: 10000,
+          status: 'extracted',
+          source: {
+            page: 1,
+            sourceText: '100,00',
+            sourceItemIds: ['synthetic-price'],
+          },
+        },
+        netAmountMinor: { value: 10000, status: 'extracted' },
+        vatRateBasisPoints: { value: 1900, status: 'extracted' },
+      },
+    ]
+    draft.vatBreakdown = [
+      {
+        rateBasisPoints: { value: 1900, status: 'extracted' },
+        taxableAmountMinor: { value: 10000, status: 'extracted' },
+        taxAmountMinor: { value: 1900, status: 'extracted' },
+      },
+    ]
+    draft.netTotalMinor = { value: 10000, status: 'extracted' }
+    const onDraftChange = vi.fn()
+    const user = userEvent.setup()
+    render(<StatefulEditor initialDraft={draft} onDraftChange={onDraftChange} />)
+
+    const unitPrice = screen.getByLabelText('Einzelpreis 1')
+    expect(unitPrice).toHaveAttribute('type', 'text')
+    expect(unitPrice).toHaveAttribute('inputmode', 'decimal')
+    await user.click(unitPrice)
+    await user.keyboard('{Control>}a{/Control}210.08')
+
+    expect(unitPrice).toHaveValue('210.08')
+    expect(onDraftChange.mock.lastCall?.[0].lines[0]?.unitPriceMinor).toMatchObject({
+      value: 21008,
+      status: 'user-edited',
+      extractedValue: 10000,
+    })
+
+    const taxableAmount = screen.getByLabelText('Nettobetrag 1')
+    await user.click(taxableAmount)
+    await user.keyboard('{Control>}a{/Control}')
+    await user.paste('252.10')
+    expect(onDraftChange.mock.lastCall?.[0].vatBreakdown[0]?.taxableAmountMinor).toMatchObject({
+      value: 25210,
+      status: 'user-edited',
+    })
+
+    const taxAmount = screen.getByLabelText('Umsatzsteuerbetrag 1')
+    await user.click(taxAmount)
+    await user.keyboard('{Control>}a{/Control}')
+    await user.paste('42.02')
+    expect(onDraftChange.mock.lastCall?.[0].vatBreakdown[0]?.taxAmountMinor.value).toBe(
+      4202,
+    )
+    expect(
+      screen.getByText('Nettosumme entspricht nicht der Umsatzsteueraufschlüsselung'),
+    ).toBeInTheDocument()
+  })
+
+  it('accepts comma decimals, keeps zero and restores incomplete precision on blur', async () => {
+    const draft = createInvoiceDraft()
+    draft.lines = [
+      {
+        description: { value: 'Synthetic service', status: 'extracted' },
+        quantity: { value: 1, status: 'extracted' },
+        unitCode: { value: 'C62', status: 'extracted' },
+        unitPriceMinor: { value: 10000, status: 'extracted' },
+        netAmountMinor: { value: 10000, status: 'extracted' },
+        vatRateBasisPoints: { value: 1900, status: 'extracted' },
+      },
+    ]
+    const onDraftChange = vi.fn()
+    const user = userEvent.setup()
+    render(<StatefulEditor initialDraft={draft} onDraftChange={onDraftChange} />)
+
+    const unitPrice = screen.getByLabelText('Einzelpreis 1')
+    await user.click(unitPrice)
+    await user.keyboard('{Control>}a{/Control}0,00')
+    expect(onDraftChange.mock.lastCall?.[0].lines[0]?.unitPriceMinor.value).toBe(
+      0,
+    )
+    await user.tab()
+    expect(unitPrice).toHaveValue('0.00')
+
+    await user.click(unitPrice)
+    await user.keyboard('{Control>}a{/Control}1.234')
+    await user.tab()
+    expect(unitPrice).toHaveValue('1.23')
+    expect(onDraftChange.mock.lastCall?.[0].lines[0]?.unitPriceMinor.value).toBe(
+      123,
+    )
+
+    await user.click(unitPrice)
+    await user.keyboard('{Control>}a{/Control}')
+    await user.paste('90071992547409.91')
+    expect(onDraftChange.mock.lastCall?.[0].lines[0]?.unitPriceMinor.value).toBe(
+      Number.MAX_SAFE_INTEGER,
+    )
+    await user.keyboard('{Control>}a{/Control}')
+    await user.paste('90071992547409.92')
+    await user.tab()
+    expect(unitPrice).toHaveValue('90071992547409.91')
+    expect(onDraftChange.mock.lastCall?.[0].lines[0]?.unitPriceMinor.value).toBe(
+      Number.MAX_SAFE_INTEGER,
+    )
+  })
+
+  it('preserves a manually edited amount and source evidence after synthetic extraction reruns', async () => {
+    const source = {
+      page: 1,
+      sourceText: '100,00',
+      sourceItemIds: ['synthetic-price'],
+    }
+    const draft = createInvoiceDraft()
+    draft.documentIdentity = 'synthetic-decimal-input'
+    draft.lines = [
+      {
+        occurrence: { page: 1, sourceItemIds: ['synthetic-line'] },
+        description: { value: 'Synthetic service', status: 'extracted' },
+        quantity: { value: 1, status: 'extracted' },
+        unitCode: { value: 'C62', status: 'extracted' },
+        unitPriceMinor: {
+          value: 10000,
+          extractedValue: 10000,
+          source,
+          status: 'extracted',
+        },
+        netAmountMinor: { value: 10000, status: 'extracted' },
+        vatRateBasisPoints: { value: 1900, status: 'extracted' },
+      },
+    ]
+    const onDraftChange = vi.fn()
+    const user = userEvent.setup()
+    const view = render(
+      <StatefulEditor initialDraft={draft} onDraftChange={onDraftChange} />,
+    )
+
+    const unitPrice = screen.getByLabelText('Einzelpreis 1')
+    await user.click(unitPrice)
+    await user.keyboard('{Control>}a{/Control}210.08')
+    await user.tab()
+    const manuallyEdited = onDraftChange.mock.lastCall?.[0]
+    if (!manuallyEdited) throw new Error('Manual edit was not emitted')
+
+    const rerun = structuredClone(draft)
+    rerun.lines[0]!.unitPriceMinor = {
+      value: 9999,
+      extractedValue: 9999,
+      source: { ...source, sourceText: '99,99' },
+      status: 'extracted',
+    }
+    const reconciled = reconcileExtraction(rerun, manuallyEdited)
+    view.rerender(
+      <InvoiceEditor draft={reconciled} onChange={onDraftChange} />,
+    )
+
+    expect(screen.getByLabelText('Einzelpreis 1')).toHaveValue('210.08')
+    expect(reconciled.lines[0]?.unitPriceMinor).toMatchObject({
+      value: 21008,
+      extractedValue: 10000,
+      status: 'user-edited',
+      source: { ...source, sourceText: '99,99' },
+      competingEvidence: { value: 9999 },
+    })
   })
 
   it('formats VAT rates as percentages while storing basis points', () => {

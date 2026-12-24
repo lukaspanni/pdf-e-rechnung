@@ -1,5 +1,32 @@
+import { extractPositionTables } from './position-tables'
+import { hasSectionLabel, isSectionBoundary } from './table-sections'
+import { createExtractionContext } from './context'
+import { matchProfile, tableCellText, tableCells } from './table-layout'
+import {
+  amountMinor,
+  quantityValue,
+  taxBasisPoints,
+  unitCodeFor,
+} from './table-values'
+import { sourceFor, sourceValue } from './line-evidence'
+import { attachPageContinuation } from './table-continuation'
+import {
+  attachHeaderlessContinuation,
+  extractHeaderlessRows,
+} from './headerless-lines'
+import { defaultLineItemHeaderProfiles } from './table-profiles'
+import {
+  ambiguousArticleCodeText,
+  articleCodeText,
+  isArticleHeader,
+  readArticleStart,
+} from './article-block'
+import type { ActiveTable } from './table-continuation'
 import type { BoundingBox, DocumentPage, DocumentTextItem } from '@app/pdf-core'
-import type { ExtractionContext } from './context'
+import type { ExtractionContext, ExtractionLine } from './context'
+import type { FieldSource } from '@app/invoice-core'
+
+export { defaultLineItemHeaderProfiles } from './table-profiles'
 
 export type ExtractionCertainty = 'low' | 'medium' | 'high'
 export type ExtractedValue<T> = {
@@ -11,12 +38,21 @@ export type ExtractedValue<T> = {
   boundingBox?: BoundingBox
   label?: string
   labelDistance?: number
+  fieldSources?: Partial<Record<keyof ExtractedLine, FieldSource>>
+  alternateLocations?: Array<FieldSource>
+  tableContext?: string
 }
 export type ExtractedLine = {
   description: string
   quantity?: number
   unitCode?: string
   unitPriceMinor?: number
+  priceBasisQuantity?: number
+  /** Presence means a printed basis column must be reviewed, even if unreadable. */
+  hasPriceBasis?: boolean
+  hasAmbiguousCells?: boolean
+  position?: string
+  articleId?: string
   netAmountMinor?: number
   vatRateBasisPoints?: number
 }
@@ -29,6 +65,7 @@ export type LineItemHeaderRole =
   | 'lineTotal'
   | 'vatRate'
   | 'position'
+  | 'priceBasis'
 
 export type LineItemHeaderProfile = {
   id: string
@@ -43,205 +80,25 @@ export type LineItemExtractionOptions = {
   includeHeaderless?: boolean
 }
 
-export const defaultLineItemHeaderProfiles: ReadonlyArray<LineItemHeaderProfile> =
-  [
-    {
-      id: 'english-standard',
-      kind: 'quantity-price',
-      headers: {
-        description: ['description', 'item description', 'product', 'service'],
-        quantity: ['quantity', 'qty', 'count'],
-        unit: ['unit', 'uom'],
-        unitPrice: ['unit price', 'price per unit', 'rate'],
-        lineTotal: ['line total', 'amount', 'total'],
-        vatRate: ['vat', 'vat rate', 'tax rate'],
-        position: ['no', 'item no', 'position'],
-      },
-    },
-    {
-      id: 'german-standard',
-      kind: 'quantity-price',
-      headers: {
-        description: ['beschreibung', 'bezeichnung', 'artikel', 'leistung'],
-        quantity: ['menge', 'anzahl', 'stück', 'stk'],
-        unit: ['einheit', 'einheiten'],
-        unitPrice: ['einzelpreis', 'preis je einheit', 'preis pro einheit'],
-        lineTotal: ['gesamtpreis', 'positionsbetrag', 'betrag', 'gesamt'],
-        vatRate: ['mwst', 'ust', 'mwst satz', 'ust satz', 'steuersatz'],
-        position: ['pos', 'pos nr', 'position'],
-      },
-    },
-    {
-      id: 'compact-price',
-      kind: 'line-total',
-      headers: {
-        description: [
-          'description',
-          'item description',
-          'product',
-          'service',
-          'beschreibung',
-          'bezeichnung',
-          'artikel',
-          'leistung',
-        ],
-        quantity: ['quantity', 'qty', 'menge', 'anzahl'],
-        lineTotal: [
-          'price',
-          'preis',
-          'amount',
-          'betrag',
-          'line total',
-          'gesamt',
-        ],
-        vatRate: ['vat', 'mwst', 'ust', 'tax rate', 'steuersatz'],
-        position: ['pos', 'pos nr', 'no', 'position'],
-      },
-    },
-  ]
-
-const normalizeHeader = (text: string) =>
-  text
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLocaleLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim()
-
-function matchProfile(
-  row: Array<DocumentTextItem>,
-  profile: LineItemHeaderProfile,
-): Map<LineItemHeaderRole, DocumentTextItem> | null {
-  const found = new Map<LineItemHeaderRole, DocumentTextItem>()
-  for (const [role, aliases] of Object.entries(profile.headers) as Array<
-    [LineItemHeaderRole, ReadonlyArray<string>]
-  >) {
-    const normalizedAliases = new Set(aliases.map(normalizeHeader))
-    const match = row.find((item) =>
-      normalizedAliases.has(normalizeHeader(item.text)),
-    )
-    if (match) found.set(role, match)
-  }
-  if (!found.has('description')) return null
-  if (
-    profile.kind === 'quantity-price' &&
-    (!found.has('quantity') || !found.has('unitPrice'))
+function closesProfileTable(
+  line: { text: string; items: ReadonlyArray<DocumentTextItem> },
+  header: Map<LineItemHeaderRole, DocumentTextItem>,
+): boolean {
+  const columns = tableCells(line.items, header)
+  const position = tableCellText(columns, 'position')
+  if (/^\d+[.)]?$/.test(position))
+    return isSectionBoundary(tableCellText(columns, 'description'))
+  if (!hasSectionLabel(line)) return false
+  const quantity = quantityValue(
+    tableCellText(columns, 'quantity').split(/\s/)[0] ?? '',
   )
-    return null
-  if (profile.kind === 'line-total' && !found.has('lineTotal')) return null
-  return found
-}
-
-function nearestRole(
-  item: DocumentTextItem,
-  headers: Map<LineItemHeaderRole, DocumentTextItem>,
-  roles: ReadonlyArray<LineItemHeaderRole>,
-) {
-  const x = item.boundingBox!.x
-  return roles
-    .flatMap((role) => {
-      const header = headers.get(role)
-      if (!header?.boundingBox) return []
-      const distance = Math.abs(x - header.boundingBox.x)
-      return distance <= 85 ? [{ role, distance }] : []
-    })
-    .sort((a, b) => a.distance - b.distance)[0]?.role
-}
-
-function cellText(
-  row: Array<DocumentTextItem>,
-  role: LineItemHeaderRole,
-  headers: Map<LineItemHeaderRole, DocumentTextItem>,
-  roles: ReadonlyArray<LineItemHeaderRole>,
-) {
-  return row
-    .filter((item) => nearestRole(item, headers, roles) === role)
-    .sort((a, b) => a.boundingBox!.x - b.boundingBox!.x)
-    .map((item) => item.text.trim())
-    .filter(Boolean)
-    .join(' ')
-    .trim()
-}
-
-function amountMinor(text: string): number | null {
-  const tokens = text.match(/\d[\d.,]*/g) ?? []
-  for (const token of tokens) {
-    const minor = parseAmount(token)
-    if (minor !== null) return minor
-  }
-  return null
-}
-
-function parseAmount(value: string): number | null {
-  const compact = value.replace(/\s/g, '')
-  if (!/^\d+(?:[.,]\d+)*$/.test(compact)) return null
-  const separators = [...compact.matchAll(/[.,]/g)]
-  const last = separators.at(-1)?.index ?? -1
-  const decimals = compact.length - last - 1
-  if (last >= 0 && decimals !== 2 && decimals !== 3) return null
-  const hasDecimal = last >= 0 && decimals === 2
-  const whole = (hasDecimal ? compact.slice(0, last) : compact).replace(
-    /[.,]/g,
-    '',
+  const price = amountMinor(tableCellText(columns, 'unitPrice'))
+  const total = amountMinor(tableCellText(columns, 'lineTotal'))
+  return !(
+    quantity !== null &&
+    price !== null &&
+    (!header.has('lineTotal') || total !== null)
   )
-  const grouped = hasDecimal ? compact.slice(0, last) : compact
-  if (/[.,]/.test(grouped) && !/^\d{1,3}(?:[.,]\d{3})+$/.test(grouped))
-    return null
-  const fraction = hasDecimal ? compact.slice(last + 1) : ''
-  const amount = Number(`${whole}${fraction.padEnd(2, '0')}`)
-  return Number.isSafeInteger(amount) ? amount : null
-}
-
-function quantityValue(value: string): number | null {
-  const text = value.replace(/\s/g, '')
-  if (!/^\d+(?:[.,]\d+)*$/.test(text)) return null
-  const decimal = Math.max(text.lastIndexOf(','), text.lastIndexOf('.'))
-  const normalized =
-    decimal < 0
-      ? text
-      : `${text.slice(0, decimal).replace(/[.,]/g, '')}.${text.slice(decimal + 1)}`
-  const quantity = Number(normalized)
-  return Number.isFinite(quantity) && quantity > 0 ? quantity : null
-}
-
-function taxBasisPoints(value: string): number | undefined {
-  const match = value.match(/(\d{1,2}(?:[.,]\d+)?)\s*%/)
-  if (!match?.[1]) return undefined
-  const rate = Number(match[1].replace(',', '.'))
-  return Number.isFinite(rate) && rate >= 0 && rate <= 100
-    ? Math.round(rate * 100)
-    : undefined
-}
-
-function sourceValue(
-  value: ExtractedLine,
-  page: DocumentPage,
-  items: Array<DocumentTextItem>,
-  certainty: ExtractionCertainty = 'medium',
-): ExtractedValue<ExtractedLine> {
-  const boxes = items.flatMap((item) =>
-    item.boundingBox ? [item.boundingBox] : [],
-  )
-  const boundingBox = boxes.length
-    ? {
-        x: Math.min(...boxes.map((box) => box.x)),
-        y: Math.min(...boxes.map((box) => box.y)),
-        width:
-          Math.max(...boxes.map((box) => box.x + box.width)) -
-          Math.min(...boxes.map((box) => box.x)),
-        height:
-          Math.max(...boxes.map((box) => box.y + box.height)) -
-          Math.min(...boxes.map((box) => box.y)),
-      }
-    : undefined
-  return {
-    value,
-    certainty,
-    page: page.number,
-    sourceText: items.map((item) => item.text).join(' '),
-    sourceItemIds: items.map((item) => item.id),
-    ...(boundingBox ? { boundingBox } : {}),
-  }
 }
 
 function extractProfileRows(
@@ -250,10 +107,10 @@ function extractProfileRows(
   header: Map<LineItemHeaderRole, DocumentTextItem>,
   profile: LineItemHeaderProfile,
   headerPage = page.number,
+  region: ReadonlyArray<ExtractionLine> = context.lines,
 ): Array<ExtractedValue<ExtractedLine>> {
   const descriptionHeader = header.get('description')!
-  const roles = [...header.keys()]
-  const dataRows = context.lines.flatMap((line) => {
+  const allRows = region.flatMap((line) => {
     const y = Math.max(
       ...line.items.flatMap((item) =>
         item.boundingBox ? [item.boundingBox.y] : [],
@@ -261,172 +118,258 @@ function extractProfileRows(
     )
     return line.page === page.number &&
       line.boundingBox &&
-      (page.number !== headerPage ||
-        (y < descriptionHeader.boundingBox!.y - 5 &&
-          descriptionHeader.boundingBox!.y - y < 300))
-      ? [{ y, items: [...line.items] }]
+      (page.number !== headerPage || y < descriptionHeader.boundingBox!.y - 5)
+      ? [{ y, items: [...line.items], text: line.text }]
       : []
   })
+  const boundary = allRows.findIndex((row) => closesProfileTable(row, header))
+  const dataRows = boundary < 0 ? allRows : allRows.slice(0, boundary)
   const cells = dataRows.map((row) => {
-    const text = cellText(row.items, 'description', header, roles)
-    const unitPrice = amountMinor(
-      cellText(row.items, 'unitPrice', header, roles),
+    const columns = tableCells(row.items, header)
+    const text = tableCellText(columns, 'description')
+    const unitPrice = amountMinor(tableCellText(columns, 'unitPrice'))
+    const lineTotal = amountMinor(tableCellText(columns, 'lineTotal'))
+    const quantityText = tableCellText(columns, 'quantity')
+    const quantityMatch = /^(\d+(?:[.,]\d+)?)(?:\s+([^\s]+))?$/.exec(
+      quantityText,
     )
-    const lineTotal = amountMinor(
-      cellText(row.items, 'lineTotal', header, roles),
-    )
-    const quantity = quantityValue(
-      cellText(row.items, 'quantity', header, roles),
-    )
+    const quantity =
+      quantityMatch?.[1] && !/^\d+$/.test(quantityMatch[2] ?? '')
+        ? quantityValue(quantityMatch[1])
+        : null
+    const unitText = tableCellText(columns, 'unit') || quantityMatch?.[2] || ''
+    const unitCode = unitCodeFor(unitText)
     const money =
       profile.kind === 'line-total' ? lineTotal : (lineTotal ?? unitPrice)
-    return { ...row, text, unitPrice, lineTotal, quantity, money }
+    return {
+      ...row,
+      text,
+      unitPrice,
+      lineTotal,
+      quantity,
+      unitCode,
+      unitText,
+      basis: quantityValue(tableCellText(columns, 'priceBasis')),
+      columns,
+      money,
+    }
   })
-  const moneyRows = cells.filter((row) => row.money !== null)
+  const moneyRows = cells.filter(
+    (row) =>
+      (row.money !== null &&
+        (row.text ||
+          row.columns.ambiguous.length ||
+          /^\d+[.)]?$/.test(tableCellText(row.columns, 'position')))) ||
+      (profile.kind === 'quantity-price' &&
+        row.text &&
+        (row.quantity !== null ||
+          /^\d+[.)]?$/.test(tableCellText(row.columns, 'position')))),
+  )
   return moneyRows.flatMap((row, index) => {
     const next = moneyRows[index + 1]
-    const continuation = cells.filter(
-      (candidate) =>
-        candidate.y < row.y &&
-        (!next || candidate.y > next.y) &&
-        candidate.money === null &&
-        candidate.text &&
-        row.y - candidate.y <= 36,
+    const continuation: Array<{ row: (typeof cells)[number]; text: string }> =
+      []
+    const ambiguousCodes: Array<DocumentTextItem> = []
+    const articleColumn = isArticleHeader(header.get('description')?.text ?? '')
+    const articleX = row.columns.get('description')?.[0]?.boundingBox?.x
+    const headerX = header.get('description')?.boundingBox?.x
+    const nextHeaderX = Math.min(
+      ...[...header.values()].flatMap((item) =>
+        item.boundingBox &&
+        headerX !== undefined &&
+        item.boundingBox.x > headerX
+          ? [item.boundingBox.x]
+          : [],
+      ),
     )
-    const description = [row.text, ...continuation.map((item) => item.text)]
+    const articleRight =
+      headerX !== undefined && Number.isFinite(nextHeaderX)
+        ? (headerX + nextHeaderX) / 2
+        : Infinity
+    let previousY = row.y
+    let interrupted = false
+    for (const candidate of cells.slice(
+      cells.indexOf(row) + 1,
+      next ? cells.indexOf(next) : undefined,
+    )) {
+      if (previousY - candidate.y > 36) break
+      const codeItems = candidate.columns.get('description') ?? []
+      const codeText = articleColumn ? articleCodeText(codeItems) : undefined
+      const ambiguousCode = articleColumn
+        ? ambiguousArticleCodeText(codeItems)
+        : undefined
+      const code = codeText !== undefined
+      const codeX = codeItems[0]?.boundingBox?.x
+      const articleLeft =
+        Math.min(articleX ?? Infinity, headerX ?? Infinity) - 12
+      const aligned =
+        codeX !== undefined && codeX >= articleLeft && codeX < articleRight
+      if (
+        articleColumn &&
+        (articleCodeText(candidate.columns.ambiguous) ||
+          ambiguousArticleCodeText(candidate.columns.ambiguous)) &&
+        candidate.columns.ambiguous[0]?.boundingBox &&
+        candidate.columns.ambiguous[0].boundingBox.x >= articleLeft &&
+        candidate.columns.ambiguous[0].boundingBox.x < articleRight
+      )
+        ambiguousCodes.push(...candidate.columns.ambiguous)
+      const otherColumns = [...candidate.columns.keys()].some(
+        (role) => role !== 'description',
+      )
+      if (
+        articleColumn &&
+        !candidate.text &&
+        otherColumns &&
+        !candidate.columns.ambiguous.length
+      ) {
+        interrupted = true
+        previousY = candidate.y
+        continue
+      }
+      if (
+        (code &&
+          (!aligned || candidate.columns.ambiguous.length || otherColumns)) ||
+        (interrupted && codeItems.length) ||
+        ambiguousCode
+      )
+        ambiguousCodes.push(...codeItems)
+      if (
+        candidate.money !== null ||
+        !candidate.text ||
+        candidate.columns.ambiguous.length ||
+        otherColumns ||
+        interrupted ||
+        ambiguousCode ||
+        (code && !aligned) ||
+        (!/\p{L}/u.test(candidate.text) && !code)
+      )
+        break
+      continuation.push({ row: candidate, text: codeText ?? candidate.text })
+      previousY = candidate.y
+    }
+    const article = readArticleStart(
+      row.columns.get('description') ?? [],
+      articleColumn,
+    )
+    const description = [
+      article.description,
+      ...continuation.map((item) => item.text),
+    ]
       .filter(Boolean)
       .join(' ')
       .trim()
     if (
-      !description ||
-      /^(?:\d+[.)]?)$/.test(description) ||
-      /^(?:summe|gesamt|subtotal|total|steuer|mwst|ust)\b/i.test(description)
+      (!description && !article.articleId && !row.columns.ambiguous.length) ||
+      (/^(?:\d+[.)]?)$/.test(description) && !article.articleId)
     )
       return []
-    const quantity =
-      row.quantity ?? (profile.kind === 'line-total' ? 1 : undefined)
+    const quantity = row.quantity ?? undefined
     const net =
       row.lineTotal ?? (profile.kind === 'line-total' ? row.money : undefined)
-    const unitPrice =
-      row.unitPrice ??
-      (profile.kind === 'line-total' && quantity
-        ? Math.round(row.money! / quantity)
-        : undefined)
+    const unitPrice = row.unitPrice ?? undefined
     const sourceItems = [
       ...row.items,
-      ...continuation.flatMap((item) => item.items),
+      ...continuation.flatMap((item) => item.row.items),
     ]
-    const tax = taxBasisPoints(cellText(row.items, 'vatRate', header, roles))
-    return [
-      sourceValue(
-        {
-          description,
-          ...(quantity !== undefined ? { quantity } : {}),
-          ...(unitPrice !== undefined ? { unitPriceMinor: unitPrice } : {}),
-          ...(net !== undefined && net !== null
-            ? { netAmountMinor: net }
-            : row.unitPrice !== null && quantity !== undefined
-              ? { netAmountMinor: Math.round(row.unitPrice * quantity) }
-              : {}),
-          ...(tax !== undefined ? { vatRateBasisPoints: tax } : {}),
-        },
-        page,
-        sourceItems,
-      ),
-    ]
-  })
-}
-
-function extractHeaderlessRows(
-  page: DocumentPage,
-  context: ExtractionContext,
-): Array<ExtractedValue<ExtractedLine>> {
-  const rows = context.lines
-    .filter((line) => line.page === page.number)
-    .map((line) => ({
-      y: Math.max(
-        ...line.items.flatMap((item) =>
-          item.boundingBox ? [item.boundingBox.y] : [0],
-        ),
-      ),
-      items: [...line.items],
-    }))
-  const moneyByRow = rows.map((row) => ({
-    ...row,
-    moneyItems: row.items.filter((item) =>
-      /(?:€|\$|£|\b(?:EUR|USD|GBP|CHF)\b|[.,]\d{2})/i.test(item.text),
-    ),
-  }))
-  const clusters = new Map<
-    number,
-    { count: number; items: Array<DocumentTextItem> }
-  >()
-  for (const row of moneyByRow)
-    for (const item of row.moneyItems) {
-      const x = Math.round(item.boundingBox!.x / 24) * 24
-      const cluster = clusters.get(x) ?? { count: 0, items: [] }
-      cluster.count += 1
-      cluster.items.push(item)
-      clusters.set(x, cluster)
-    }
-  const column = [...clusters.entries()].sort(
-    (a, b) => b[1].count - a[1].count,
-  )[0]
-  if (!column || column[1].count < 2) return []
-  const columnX = column[0]
-  const candidates = moneyByRow.flatMap((row) => {
-    const moneyItem = row.moneyItems.find(
-      (item) => Math.abs(item.boundingBox!.x - columnX) <= 24,
-    )
-    if (!moneyItem || amountMinor(moneyItem.text) === null) return []
-    const descriptions = row.items.filter(
-      (item) =>
-        item.boundingBox!.x < moneyItem.boundingBox!.x - 45 &&
-        !row.moneyItems.includes(item) &&
-        /\p{L}/u.test(item.text),
-    )
-    const description = descriptions
-      .sort((a, b) => a.boundingBox!.x - b.boundingBox!.x)
-      .map((item) => item.text.trim())
-      .join(' ')
-      .trim()
-    return description ? [{ ...row, moneyItem, descriptions, description }] : []
-  })
-  return candidates.map((row, index) => {
-    const next = candidates[index + 1]
-    const continuation = rows.flatMap((candidate) =>
-      candidate.y < row.y &&
-      (!next || candidate.y > next.y) &&
-      row.y - candidate.y <= 36
-        ? candidate.items.filter(
-            (item) =>
-              item.boundingBox!.x < columnX - 45 &&
-              /\p{L}/u.test(item.text) &&
-              !moneyByRow
-                .find((entry) => entry.y === candidate.y)
-                ?.moneyItems.includes(item),
-          )
-        : [],
-    )
-    const description = [
-      row.description,
-      ...continuation.map((item) => item.text.trim()),
-    ]
-      .filter(Boolean)
-      .join(' ')
-      .trim()
-    const amount = amountMinor(row.moneyItem.text)!
-    return sourceValue(
+    const tax = taxBasisPoints(tableCellText(row.columns, 'vatRate'))
+    const extracted = sourceValue(
       {
         description,
-        quantity: 1,
-        unitPriceMinor: amount,
-        netAmountMinor: amount,
+        ...(article.articleId ? { articleId: article.articleId } : {}),
+        ...(/^\d+[.)]?$/.test(tableCellText(row.columns, 'position'))
+          ? {
+              position: tableCellText(row.columns, 'position').replace(
+                /[.)]$/,
+                '',
+              ),
+            }
+          : {}),
+        ...(quantity !== undefined ? { quantity } : {}),
+        ...(row.unitCode ? { unitCode: row.unitCode } : {}),
+        ...(header.has('priceBasis') ? { hasPriceBasis: true } : {}),
+        ...(row.columns.ambiguous.length ||
+        ambiguousCodes.length ||
+        article.ambiguousIdentifierItems
+          ? { hasAmbiguousCells: true }
+          : {}),
+        ...(row.basis !== null ? { priceBasisQuantity: row.basis } : {}),
+        ...(unitPrice !== undefined ? { unitPriceMinor: unitPrice } : {}),
+        ...(net !== undefined && net !== null ? { netAmountMinor: net } : {}),
+        ...(tax !== undefined ? { vatRateBasisPoints: tax } : {}),
       },
       page,
-      [...row.items, ...continuation],
-      'low',
+      sourceItems,
     )
+    if (
+      row.columns.ambiguous.length ||
+      ambiguousCodes.length ||
+      article.ambiguousIdentifierItems
+    )
+      extracted.alternateLocations = [
+        sourceFor(page.number, [
+          ...row.columns.ambiguous,
+          ...ambiguousCodes,
+          ...(article.ambiguousIdentifierItems ?? []),
+        ]),
+      ]
+    extracted.tableContext = JSON.stringify(
+      [...header.entries()].map(([role, item]) => [
+        role,
+        item.boundingBox?.x,
+        item.boundingBox?.y,
+        item.boundingBox?.width,
+      ]),
+    )
+    const roleSource = (
+      role: LineItemHeaderRole,
+      items = row.columns.get(role) ?? [],
+    ): FieldSource | undefined => {
+      const selected = items
+      return selected.length
+        ? {
+            page: page.number,
+            sourceText: selected.map((item) => item.text).join(' '),
+            sourceItemIds: selected.map((item) => item.id),
+          }
+        : undefined
+    }
+    const descriptionSource = roleSource('description', [
+      ...(row.columns.get('description') ?? []),
+      ...continuation.flatMap(
+        (part) => part.row.columns.get('description') ?? [],
+      ),
+    ])
+    const quantitySource = roleSource('quantity')
+    const unitSource =
+      roleSource('unit') ?? (row.unitText ? quantitySource : undefined)
+    const basisSource = roleSource('priceBasis')
+    const priceSource = roleSource('unitPrice')
+    const totalSource = roleSource('lineTotal')
+    const taxItems = row.columns.get('vatRate') ?? []
+    const taxBox = taxItems.length
+      ? sourceValue({ description: '' }, page, taxItems).boundingBox
+      : undefined
+    const taxSource = roleSource('vatRate')
+    extracted.fieldSources = {
+      ...(descriptionSource ? { description: descriptionSource } : {}),
+      ...(article.identifierItems
+        ? { articleId: sourceFor(page.number, article.identifierItems) }
+        : {}),
+      ...(quantitySource ? { quantity: quantitySource } : {}),
+      ...(unitSource ? { unitCode: unitSource } : {}),
+      ...(basisSource ? { priceBasisQuantity: basisSource } : {}),
+      ...(priceSource ? { unitPriceMinor: priceSource } : {}),
+      ...(totalSource ? { netAmountMinor: totalSource } : {}),
+      ...(taxSource
+        ? {
+            vatRateBasisPoints: {
+              ...taxSource,
+              ...(taxBox ? { boundingBox: taxBox } : {}),
+            },
+          }
+        : {}),
+    }
+    return [extracted]
   })
 }
 
@@ -434,111 +377,159 @@ export function extractTableLines(
   context: ExtractionContext,
   options: LineItemExtractionOptions = {},
 ): Array<ExtractedValue<ExtractedLine>> {
-  const pages: ReadonlyArray<DocumentPage> = context.pages
   const profiles = [
     ...defaultLineItemHeaderProfiles,
     ...(options.headerProfiles ?? []),
   ]
-  let inherited:
-    | {
-        profile: LineItemHeaderProfile
-        headers: Map<LineItemHeaderRole, DocumentTextItem>
-        headerPage: number
-      }
-    | undefined
-  const continuedHeaderPages = new Set<number>()
-  const extracted = pages.flatMap((page) => {
-    const headers = context.lines
-      .filter((line) => line.page === page.number)
-      .map((line) => [...line.items])
-    const matched = headers.flatMap((row) =>
-      profiles.flatMap((profile) => {
-        const match = matchProfile(row, profile)
-        return match ? [{ profile, match, size: match.size }] : []
-      }),
+  const bestHeader = (line: ExtractionLine) =>
+    profiles
+      .flatMap((profile) => {
+        const match = matchProfile(line.items, profile)
+        return match ? [{ profile, match }] : []
+      })
+      .sort((a, b) => b.match.size - a.match.size)[0]
+  const positionTables = extractPositionTables(
+    context,
+    (line) => Boolean(bestHeader(line)),
+    (options.headerProfiles ?? []).flatMap(
+      (profile) => profile.headers.vatRate ?? [],
+    ),
+  )
+  if (positionTables) {
+    const pages = context.pages.map((page) => ({
+      ...page,
+      textItems: page.textItems.filter(
+        (item) =>
+          !positionTables.consumed.has(JSON.stringify([page.number, item.id])),
+      ),
+    }))
+    const remainder = createExtractionContext({ ...context.document, pages })
+    const rest = extractProfileTables(
+      remainder,
+      options,
+      profiles,
+      positionTables.pages,
     )
-    const best = matched.sort((a, b) => b.size - a.size)[0]
-    if (best) {
-      inherited = {
-        profile: best.profile,
-        headers: best.match,
-        headerPage: page.number,
-      }
-      const lines = extractProfileRows(
-        page,
-        context,
-        best.match,
-        best.profile,
+    const pageOrder = new Map(
+      context.pages.map((page, index) => [page.number, index]),
+    )
+    const itemsByPage = new Map(
+      context.pages.map((page) => [
         page.number,
+        new Map(page.textItems.map((item) => [item.id, item])),
+      ]),
+    )
+    const y = (line: ExtractedValue<ExtractedLine>) =>
+      Math.max(
+        ...line.sourceItemIds.flatMap(
+          (id) => itemsByPage.get(line.page)?.get(id)?.boundingBox?.y ?? [],
+        ),
+        -Infinity,
       )
-      if (continuedHeaderPages.has(page.number)) {
-        const headerY = Math.max(
-          ...[...best.match.values()].flatMap((item) =>
-            item.boundingBox ? [item.boundingBox.y] : [],
-          ),
-        )
-        const firstRowY = Math.max(
-          ...context.lines
-            .filter((line) => line.page === page.number && line.boundingBox)
-            .flatMap((line) => (line.boundingBox ? [line.boundingBox.y] : [])),
-        )
-        const filtered = lines.filter((line) => {
-          const source = context.itemsById.get(line.sourceItemIds[0] ?? '')
-          return (
-            !source?.boundingBox ||
-            source.boundingBox.y < firstRowY - 1 ||
-            headerY < firstRowY
-          )
+    return [...positionTables.lines, ...rest].sort(
+      (a, b) =>
+        (pageOrder.get(a.page) ?? 0) - (pageOrder.get(b.page) ?? 0) ||
+        y(b) - y(a),
+    )
+  }
+  return extractProfileTables(context, options, profiles, new Set())
+}
+
+function extractProfileTables(
+  context: ExtractionContext,
+  options: LineItemExtractionOptions,
+  profiles: ReadonlyArray<LineItemHeaderProfile>,
+  positionPages: Set<number>,
+): Array<ExtractedValue<ExtractedLine>> {
+  let inherited: ActiveTable | undefined
+  let headerlessPrevious: ExtractedValue<ExtractedLine> | undefined
+  const extracted: Array<ExtractedValue<ExtractedLine>> = []
+  for (const page of context.pages) {
+    const pageRows = context.lines.filter((line) => line.page === page.number)
+    if (positionPages.has(page.number)) {
+      inherited = undefined
+      headerlessPrevious = undefined
+    }
+    const headers = pageRows.flatMap((line, index) => {
+      const best = profiles
+        .flatMap((profile) => {
+          const match = matchProfile(line.items, profile)
+          return match ? [{ profile, match }] : []
         })
-        if (filtered.length || options.includeHeaderless === false)
-          return filtered
-      }
-      if (lines.length || options.includeHeaderless === false) return lines
+        .sort((a, b) => b.match.size - a.match.size)[0]
+      return best ? [{ ...best, index }] : []
+    })
+    if (headers.length) {
+      headerlessPrevious = undefined
+      headers.forEach((entry, index) => {
+        const region = pageRows.slice(
+          entry.index + 1,
+          headers[index + 1]?.index,
+        )
+        const lines = extractProfileRows(
+          page,
+          context,
+          entry.match,
+          entry.profile,
+          page.number,
+          region,
+        )
+        attachPageContinuation(
+          inherited,
+          entry.match,
+          entry.profile,
+          page,
+          region,
+          lines,
+        )
+        extracted.push(...lines)
+        const last = lines.at(-1)
+        inherited =
+          last && !region.some((line) => closesProfileTable(line, entry.match))
+            ? { profile: entry.profile, headers: entry.match, last }
+            : undefined
+      })
+      continue
     }
     if (inherited) {
-      const pageRows = context.lines.filter((line) => line.page === page.number)
-      const repeated = pageRows.find((line) =>
-        matchProfile([...line.items], inherited!.profile),
-      )
-      if (repeated) continuedHeaderPages.add(page.number)
+      headerlessPrevious = undefined
+      const previous = inherited
       const lines = extractProfileRows(
         page,
         context,
-        repeated
-          ? matchProfile([...repeated.items], inherited.profile)!
-          : inherited.headers,
-        inherited.profile,
-        inherited.headerPage,
+        previous.headers,
+        previous.profile,
+        previous.last.page,
+        pageRows,
       )
-      if (lines.length) return lines
+      attachPageContinuation(
+        previous,
+        previous.headers,
+        previous.profile,
+        page,
+        pageRows,
+        lines,
+      )
+      extracted.push(...lines)
+      const last = lines.at(-1)
+      inherited =
+        last &&
+        !pageRows.some((line) => closesProfileTable(line, previous.headers))
+          ? { ...previous, last }
+          : undefined
+      if (lines.length) continue
     }
-    return options.includeHeaderless === false
-      ? []
-      : extractHeaderlessRows(page, context)
-  })
-  // Page breaks can split one description from its numeric row. Attach the
-  // trailing text-only block to the first row on the next page when aligned.
-  for (let index = 0; index < extracted.length - 1; index++) {
-    const current = extracted[index]!
-    const next = extracted[index + 1]!
-    if (next.page <= current.page || current.value.description.endsWith(' '))
-      continue
-    const nextPage = pages.find((page) => page.number === next.page)
-    const firstRow =
-      nextPage &&
-      context.lines
-        .filter((line) => line.page === next.page)
-        .sort((a, b) => (b.boundingBox?.y ?? 0) - (a.boundingBox?.y ?? 0))[0]
-    if (!firstRow || !/\p{L}/u.test(firstRow.text)) continue
-    if (next.value.description.startsWith(firstRow.text)) {
-      current.value.description =
-        `${current.value.description} ${firstRow.text}`.trim()
-      current.sourceText = `${current.sourceText} ${firstRow.text}`.trim()
-      current.sourceItemIds = [
-        ...current.sourceItemIds,
-        ...firstRow.items.map((item) => item.id),
-      ]
-    }
+    if (
+      !positionPages.has(page.number) &&
+      options.includeHeaderless !== false
+    ) {
+      const lines = extractHeaderlessRows(page, context, headerlessPrevious)
+      attachHeaderlessContinuation(headerlessPrevious, lines, page, context)
+      extracted.push(...lines)
+      headerlessPrevious = !pageRows.some(hasSectionLabel)
+        ? lines.at(-1)
+        : undefined
+    } else headerlessPrevious = undefined
   }
   return extracted
 }

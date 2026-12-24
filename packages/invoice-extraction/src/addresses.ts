@@ -1,280 +1,355 @@
-import type { DocumentPage, DocumentTextItem } from '@app/pdf-core'
+import {
+  addressLines,
+  adjacentLine,
+  cityPattern,
+  headingPattern,
+  plausibleContinuation,
+  plausibleName,
+  postalCityPattern,
+  streetPattern,
+  unionAddressBoxes,
+} from './address-lines'
+import type { AddressLine } from './address-lines'
+import type { BoundingBox, DocumentPage } from '@app/pdf-core'
 import type { ExtractionContext } from './context'
-import type { ExtractedValue } from './contracts'
+import type { AddressOccurrenceEvidence, ExtractedValue } from './contracts'
 
-const labels = {
-  seller:
-    /\b(?:seller|supplier|vendor|verkäufer|lieferant|rechnungssteller)\b/i,
-  buyer: /\b(?:buyer|bill\s*to|customer|kunde|rechnungsempfänger)\b/i,
+type Role = 'seller' | 'buyer'
+type Occurrence = {
+  value: Array<string>
+  evidence: AddressOccurrenceEvidence
+  role?: Role
+  label?: string
+  countryCode?: string
 }
+type Group = { occurrences: Array<Occurrence> }
 
-function candidate<T>(
-  value: T,
+const countries = new Map([
+  ['deutschland', 'DE'],
+  ['germany', 'DE'],
+  ['frankreich', 'FR'],
+  ['france', 'FR'],
+  ['österreich', 'AT'],
+  ['austria', 'AT'],
+  ['schweiz', 'CH'],
+  ['switzerland', 'CH'],
+  ['united states', 'US'],
+  ['usa', 'US'],
+])
+
+function occurrence(
   page: DocumentPage,
-  item: DocumentTextItem,
-): ExtractedValue<T> {
+  lines: Array<AddressLine>,
+  value: Array<string>,
+  role?: Role,
+  label?: string,
+  countryCode?: string,
+): Occurrence {
   return {
     value,
-    certainty: 'medium',
-    page: page.number,
-    sourceText: item.text,
-    sourceItemIds: [item.id],
-    ...(item.boundingBox ? { boundingBox: item.boundingBox } : {}),
+    evidence: {
+      page: page.number,
+      sourceText: lines.map((line) => line.text).join('\n'),
+      sourceItemIds: lines.flatMap((line) => line.items.map((item) => item.id)),
+      boundingBox: unionAddressBoxes(lines.map((line) => line.box)),
+      ...(role ? { role } : {}),
+      ...(label ? { label } : {}),
+    },
+    ...(role ? { role } : {}),
+    ...(label ? { label } : {}),
+    ...(countryCode ? { countryCode } : {}),
   }
 }
 
-function labelledAddressBlocks(
-  pages: ReadonlyArray<DocumentPage>,
-  pattern: RegExp,
-): Array<ExtractedValue<Array<string>>> {
-  return pages.flatMap((page) =>
-    page.textItems.flatMap((item) => {
-      if (!pattern.test(item.text) || !item.boundingBox) return []
-      const blockItems = page.textItems
-        .filter(
-          (next) =>
-            next.boundingBox &&
-            next.id !== item.id &&
-            next.boundingBox.y < item.boundingBox!.y &&
-            item.boundingBox!.y - next.boundingBox.y <= 105 &&
-            Math.abs(next.boundingBox.x - item.boundingBox!.x) < 140,
-        )
-        .sort((a, b) => b.boundingBox!.y - a.boundingBox!.y)
-        .slice(0, 6)
-        .filter(
-          (next) => Math.abs(next.boundingBox!.x - item.boundingBox!.x) < 140,
-        )
-      const postalIndex = blockItems.findIndex((next) =>
-        /^\d{4,6}\s+[\p{L}]/u.test(next.text.trim()),
-      )
-      if (postalIndex < 2) return []
-      const name = blockItems[0]
-      const postalCity = blockItems[postalIndex]
-      const streetItems = blockItems.slice(1, postalIndex)
-      const street = streetItems[0]
-      if (
-        !name ||
-        !street ||
-        !postalCity ||
-        /\d/.test(name.text) ||
-        !/\p{L}[\p{L}\p{M}.'’-]*(?:\s+\p{L}[\p{L}\p{M}.'’-]*)*\s+\d+[a-z]?$/iu.test(
-          street.text.trim(),
-        ) ||
-        !/^\d{4,6}\s+[\p{L}].+$/u.test(postalCity.text.trim())
-      )
-        return []
-      return [
-        {
-          ...candidate(
-            [
-              name.text.trim(),
-              ...streetItems.map((line) => line.text.trim()),
-              postalCity.text.trim(),
-            ],
-            page,
-            item,
-          ),
-          sourceItemIds: [
-            name.id,
-            ...streetItems.map((line) => line.id),
-            postalCity.id,
-          ],
-          label: item.text,
-        },
-      ]
-    }),
+function headingRole(text: string): Role | undefined {
+  const additional =
+    /^(?:invoice\s+recipient|billing\s+address|rechnungsanschrift|rechnungsadresse|invoice\s+issuer|rechnungsaussteller)\s*:?$/i
+  if (!headingPattern.test(text) && !additional.test(text)) return undefined
+  return /^(?:buyer|bill\s*to|rechnungsempfänger|invoice\s+recipient|billing\s+address|rechnungsanschrift|rechnungsadresse)/i.test(
+    text,
+  )
+    ? 'buyer'
+    : 'seller'
+}
+
+function followsPostalLine(
+  lines: ReadonlyArray<AddressLine>,
+  line: AddressLine,
+) {
+  const previous = adjacentLine(lines, line, 'above')
+  if (!previous) return false
+  if (postalCityPattern.test(previous.text)) return true
+  const beforeCity = adjacentLine(lines, previous, 'above')
+  return (
+    cityPattern.test(previous.text) &&
+    !!beforeCity &&
+    /^\d{4,6}$/.test(beforeCity.text)
   )
 }
 
-function unlabelledAddressBlocks(
-  pages: ReadonlyArray<DocumentPage>,
-): Array<ExtractedValue<Array<string>>> {
-  return pages.flatMap((page) => {
-    const items = page.textItems
-      .filter((item) => item.boundingBox && item.text.trim())
-      .sort(
-        (a, b) =>
-          b.boundingBox!.y - a.boundingBox!.y ||
-          a.boundingBox!.x - b.boundingBox!.x,
+function discover(page: DocumentPage): Array<Occurrence> {
+  const lines = addressLines(page)
+  const found: Array<Occurrence> = []
+  for (const street of lines.filter((line) => streetPattern.test(line.text))) {
+    const names: Array<AddressLine> = []
+    let above = adjacentLine(lines, street, 'above')
+    while (
+      above &&
+      !headingRole(above.text) &&
+      plausibleName(above.text) &&
+      !(
+        names.length > 0 &&
+        countries.has(above.text.trim().toLocaleLowerCase()) &&
+        followsPostalLine(lines, above)
       )
-    const blocks: Array<ExtractedValue<Array<string>>> = []
-    for (const name of items) {
-      const nameText = name.text.trim()
-      if (nameText.length < 4 || /\d/.test(nameText)) continue
-      const nextLine = (previous: DocumentTextItem) =>
-        items
-          .filter(
-            (item) =>
-              item.boundingBox!.y < previous.boundingBox!.y &&
-              previous.boundingBox!.y - item.boundingBox!.y <= 24 &&
-              Math.abs(item.boundingBox!.x - name.boundingBox!.x) <= 24,
-          )
-          .sort(
-            (a, b) =>
-              previous.boundingBox!.y -
-              a.boundingBox!.y -
-              (previous.boundingBox!.y - b.boundingBox!.y),
-          )[0]
-      const firstStreet = nextLine(name)
-      if (!firstStreet) continue
-      const following = [firstStreet]
-      while (following.length < 4) {
-        const previous = following.at(-1)!
-        const next = nextLine(previous)
-        if (!next || following.some((line) => line.id === next.id)) break
-        following.push(next)
-        if (/^\d{4,6}\s+[\p{L}]/u.test(next.text.trim())) break
-      }
-      const postalCity = following.find((line) =>
-        /^\d{4,6}\s+[\p{L}]/u.test(line.text.trim()),
-      )
-      const postalIndex = postalCity ? following.indexOf(postalCity) : -1
-      const streetLines = postalIndex > 0 ? following.slice(0, postalIndex) : []
-      const street = streetLines[0]
-      if (!street || !postalCity) continue
-      if (name.boundingBox!.y - postalCity.boundingBox!.y > 80) continue
-      const postalCityText = postalCity.text.trim()
-      if (
-        !/^\p{L}[\p{L}\p{M}.'’-]*(?:\s+\p{L}[\p{L}\p{M}.'’-]*)*\s+\d+[a-z]?$/iu.test(
-          street.text.trim(),
-        ) ||
-        !/^\d{4,6}\s+[\p{L}].+$/u.test(postalCityText)
-      )
-        continue
-      blocks.push({
-        ...candidate(
-          [
-            nameText,
-            ...streetLines.map((line) => line.text.trim()),
-            postalCityText,
-          ],
-          page,
-          name,
-        ),
-        sourceItemIds: [
-          name.id,
-          ...streetLines.map((line) => line.id),
-          postalCity.id,
-        ],
-      })
+    ) {
+      names.unshift(above)
+      above = adjacentLine(lines, above, 'above')
     }
-    return blocks
-  })
+    if (!names.length) continue
+    const label = above && headingRole(above.text) ? above : undefined
+    const addressLinesFound = [...names, street]
+    const continuations: Array<string> = []
+    let below = adjacentLine(lines, street, 'below')
+    while (
+      below &&
+      plausibleContinuation(below.text) &&
+      addressLinesFound.length < 5
+    ) {
+      addressLinesFound.push(below)
+      continuations.push(below.text)
+      below = adjacentLine(lines, below, 'below')
+    }
+    if (!below) continue
+    let postalCity = below.text
+    addressLinesFound.push(below)
+    if (/^\d{4,6}$/.test(postalCity)) {
+      const city = adjacentLine(lines, below, 'below')
+      if (!city || !cityPattern.test(city.text) || !plausibleName(city.text))
+        continue
+      addressLinesFound.push(city)
+      postalCity += ` ${city.text}`
+      below = city
+    }
+    if (
+      !postalCityPattern.test(postalCity) ||
+      names[0]!.box.y - below.box.y > 90
+    )
+      continue
+    const country = adjacentLine(lines, below, 'below')
+    const afterCountry = country && adjacentLine(lines, country, 'below')
+    const countryCode =
+      country && (!afterCountry || !streetPattern.test(afterCountry.text))
+        ? countries.get(country.text.trim().toLocaleLowerCase())
+        : undefined
+    if (country && countryCode) addressLinesFound.push(country)
+    const value = [
+      names.map((line) => line.text).join(' '),
+      street.text,
+      ...continuations,
+      postalCity,
+    ]
+    found.push(
+      occurrence(
+        page,
+        addressLinesFound,
+        value,
+        label ? headingRole(label.text) : undefined,
+        label?.text,
+        countryCode,
+      ),
+    )
+  }
+  return found
 }
 
-function oneLineSenderAddress(
-  page: DocumentPage | undefined,
-  recipientBlocks: Array<ExtractedValue<Array<string>>>,
-): Array<ExtractedValue<Array<string>>> {
-  if (!page) return []
-  const items = page.textItems
-    .filter((item) => item.boundingBox && item.text.trim())
-    .sort(
-      (a, b) =>
-        b.boundingBox!.y - a.boundingBox!.y ||
-        a.boundingBox!.x - b.boundingBox!.x,
-    )
-  const first = items[0]
-  if (!first?.boundingBox) return []
-  const sameLine = items
-    .filter((item) => Math.abs(item.boundingBox!.y - first.boundingBox!.y) <= 2)
-    .sort((a, b) => a.boundingBox!.x - b.boundingBox!.x)
-  const row = [first]
-  for (const item of sameLine.slice(1)) {
-    const previous = row.at(-1)!
-    const gap =
-      item.boundingBox!.x -
-      (previous.boundingBox!.x + previous.boundingBox!.width)
-    if (gap > 28) break
-    row.push(item)
-  }
-  const text = row.map((item) => item.text.trim()).join(' ')
-  const parts = text
-    .split(/\s*(?:[•·|,])\s*/)
-    .map((part) => part.trim())
-    .filter(Boolean)
-  if (parts.length < 3) return []
-  const [name, street, postalCity, ...extra] = parts
+function compactSender(
+  page: DocumentPage,
+  recipients: Array<Occurrence>,
+): Array<Occurrence> {
+  const lines = addressLines(page)
+  const first = lines[0]
+  if (!first) return []
+  const parts = first.text.split(/\s*(?:[•·|,])\s*/).filter(Boolean)
+  const [name, street, postal, ...extra] = parts
   if (
     !name ||
     !street ||
-    !postalCity ||
-    extra.length > 0 ||
-    /\d/.test(name) ||
-    !/^\p{L}[\p{L}\p{M}.'’-]*(?:\s+\p{L}[\p{L}\p{M}.'’-]*)*\s+\d+[a-z]?$/iu.test(
-      street,
+    !postal ||
+    extra.length ||
+    !plausibleName(name) ||
+    !streetPattern.test(street)
+  )
+    return []
+  let postalCity = postal
+  const source = [first]
+  if (/^\d{4,6}$/.test(postal)) {
+    const city = adjacentLine(lines, first, 'below')
+    if (!city || !cityPattern.test(city.text)) return []
+    source.push(city)
+    postalCity += ` ${city.text}`
+  }
+  if (
+    !postalCityPattern.test(postalCity) ||
+    !recipients.some(
+      (item) =>
+        item.evidence.page === page.number &&
+        item.evidence.boundingBox.y < first.box.y,
     )
   )
     return []
-
-  const postalMatch = postalCity.match(/^(\d{5})(?:\s+([\p{L}].+))?$/u)
-  if (!postalMatch?.[1]) return []
-  let city = postalMatch[2]?.trim()
-  const sourceIds = row.map((item) => item.id)
-  if (!city) {
-    const continuation = items.find(
-      (item) =>
-        item.boundingBox!.y < first.boundingBox!.y &&
-        first.boundingBox!.y - item.boundingBox!.y <= 24 &&
-        /^\p{L}[\p{L}\p{M}.'’-]*(?:\s+[\p{L}\p{M}.'’-]+)*$/u.test(
-          item.text.trim(),
-        ),
-    )
-    if (!continuation) return []
-    city = continuation.text.trim()
-    sourceIds.push(continuation.id)
-  }
-
-  const recipientBelow = recipientBlocks.some(
-    (block) =>
-      block.page === page.number &&
-      block.boundingBox &&
-      block.boundingBox.y < first.boundingBox!.y,
-  )
-  return recipientBelow
-    ? [
-        {
-          ...candidate(
-            [name, street, `${postalMatch[1]} ${city}`],
-            page,
-            first,
-          ),
-          sourceItemIds: sourceIds,
-        },
-      ]
-    : []
+  return [occurrence(page, source, [name, street, postalCity], 'seller')]
 }
 
-export function extractAddressBlocks(context: ExtractionContext) {
-  const pages = context.pages
-  const buyer = labelledAddressBlocks(pages, labels.buyer)
-  const seller = [
-    ...labelledAddressBlocks(pages, labels.seller),
-    ...oneLineSenderAddress(pages[0], [
-      ...buyer,
-      ...unlabelledAddressBlocks(pages),
-    ]),
-  ]
-  const explicitIds = new Set(
-    [...seller, ...buyer].flatMap((block) => block.sourceItemIds),
+function sameAddress(a: Occurrence, b: Occurrence): boolean {
+  const normalize = (value: string) =>
+    value.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim()
+  return (
+    JSON.stringify(a.value.map(normalize)) ===
+    JSON.stringify(b.value.map(normalize))
   )
-  const generic = unlabelledAddressBlocks(pages).filter(
-    (block) => !block.sourceItemIds.some((id) => explicitIds.has(id)),
+}
+
+function sameValue(a: Occurrence, b: Occurrence): boolean {
+  return sameAddress(a, b) && a.countryCode === b.countryCode
+}
+
+function similarPosition(a: BoundingBox, b: BoundingBox): boolean {
+  return (
+    Math.abs(a.x - b.x) <= 12 &&
+    Math.abs(a.y - b.y) <= 12 &&
+    Math.abs(a.width - b.width) <= 20 &&
+    Math.abs(a.height - b.height) <= 12
   )
-  const ordered = generic.sort(
+}
+
+function groupOccurrences(occurrences: Array<Occurrence>): Array<Group> {
+  const groups: Array<Group> = []
+  for (const item of occurrences.sort(
     (a, b) =>
-      (b.boundingBox?.y ?? 0) - (a.boundingBox?.y ?? 0) ||
-      (a.boundingBox?.x ?? 0) - (b.boundingBox?.x ?? 0),
-  )
-  if (!seller.length && !buyer.length) {
-    if (ordered.length >= 2)
-      return { seller: ordered.slice(0, 1), buyer: ordered.slice(1, 2) }
-    return { seller, buyer: ordered }
+      Number(Boolean(b.role)) - Number(Boolean(a.role)) ||
+      a.evidence.page - b.evidence.page ||
+      b.evidence.boundingBox.y - a.evidence.boundingBox.y ||
+      a.evidence.boundingBox.x - b.evidence.boundingBox.x,
+  )) {
+    const matching = groups.filter((group) => {
+      const first = group.occurrences[0]!
+      return (
+        sameValue(first, item) &&
+        similarPosition(
+          first.evidence.boundingBox,
+          item.evidence.boundingBox,
+        ) &&
+        !group.occurrences.some(
+          (other) =>
+            other.evidence.page === item.evidence.page ||
+            (other.role && item.role && other.role !== item.role),
+        )
+      )
+    })
+    if (matching.length === 1) matching[0]!.occurrences.push(item)
+    else groups.push({ occurrences: [item] })
+  }
+  return groups
+}
+
+function groupRole(group: Group): Role | undefined {
+  return group.occurrences.find((item) => item.role)?.role
+}
+
+function candidate(group: Group): ExtractedValue<Array<string>> {
+  const representative =
+    group.occurrences.find((item) => item.role) ?? group.occurrences[0]!
+  return {
+    value: representative.value,
+    // A positional or unlabelled role is a proposal, not an association.
+    certainty: representative.label ? 'medium' : 'low',
+    page: representative.evidence.page,
+    sourceText: representative.evidence.sourceText,
+    sourceItemIds: representative.evidence.sourceItemIds,
+    boundingBox: representative.evidence.boundingBox,
+    addressOccurrences: group.occurrences.map((item) => item.evidence),
+    ...(representative.label ? { label: representative.label } : {}),
+    ...(representative.countryCode
+      ? { addressCountryCode: representative.countryCode }
+      : {}),
+  }
+}
+
+/** Only layouts with a clear same-page left/right or top/bottom ordering qualify. */
+function orderedPair(a: Group, b: Group): [Group, Group] | undefined {
+  for (const left of a.occurrences)
+    for (const right of b.occurrences) {
+      if (
+        left.evidence.page !== right.evidence.page ||
+        sameAddress(left, right)
+      )
+        continue
+      const x = left.evidence.boundingBox.x - right.evidence.boundingBox.x
+      const y = left.evidence.boundingBox.y - right.evidence.boundingBox.y
+      if (Math.abs(x) >= 100 && Math.abs(y) <= 30)
+        return x < 0 ? [a, b] : [b, a]
+      if (Math.abs(x) <= 20 && Math.abs(y) >= 20 && Math.abs(y) <= 100)
+        return y > 0 ? [a, b] : [b, a]
+      // DIN-style sender at the upper right, recipient below at the left.
+      if (
+        Math.abs(x) >= 100 &&
+        Math.abs(y) >= 40 &&
+        Math.abs(y) <= 100 &&
+        x * y > 0
+      )
+        return y > 0 ? [a, b] : [b, a]
+    }
+  return undefined
+}
+
+/** Preserve unassigned discoveries even when offering a tentative party prefill. */
+export function extractAddressBlocks(context: ExtractionContext) {
+  const occurrences = context.pages.flatMap((page) => {
+    const blocks = discover(page)
+    return [...blocks, ...compactSender(page, blocks)]
+  })
+  const groups = groupOccurrences(occurrences)
+  const seller = groups.filter((group) => groupRole(group) === 'seller')
+  const buyer = groups.filter((group) => groupRole(group) === 'buyer')
+  const generic = groups.filter((group) => !groupRole(group))
+  const assigned = new Set<Group>([...seller, ...buyer])
+  if (!seller.length && !buyer.length && generic.length === 1) {
+    buyer.push(generic[0]!)
+    assigned.add(generic[0]!)
+  } else if (groups.length === 2) {
+    const pair = orderedPair(groups[0]!, groups[1]!)
+    if (
+      pair &&
+      (!groupRole(pair[0]) || groupRole(pair[0]) === 'seller') &&
+      (!groupRole(pair[1]) || groupRole(pair[1]) === 'buyer')
+    ) {
+      if (!seller.length) seller.push(pair[0])
+      if (!buyer.length) buyer.push(pair[1])
+      assigned.add(pair[0])
+      assigned.add(pair[1])
+    }
+  }
+  // When geometry cannot establish a role, still offer a deterministic,
+  // reviewable prefill. Keep the same groups in unassigned for evidence and
+  // avoid assigning one physical occurrence to both parties.
+  const remaining = generic.filter((group) => !assigned.has(group))
+  if (!seller.length && !buyer.length && remaining.length > 1) {
+    const first = remaining[0]!
+    const second = remaining.find(
+      (group) => !sameAddress(first.occurrences[0]!, group.occurrences[0]!),
+    )
+    if (second) {
+      seller.push(first)
+      buyer.push(second)
+    } else buyer.push(first)
+  } else {
+    if (!buyer.length && remaining[0]) buyer.push(remaining[0])
+    else if (!seller.length && remaining[0]) seller.push(remaining[0])
   }
   return {
-    seller: seller.length ? seller : ordered.slice(0, 1),
-    buyer: buyer.length
-      ? buyer
-      : ordered.slice(seller.length ? 0 : 1, seller.length ? 1 : 2),
+    seller: seller.map(candidate),
+    buyer: buyer.map(candidate),
+    unassigned: groups.filter((group) => !assigned.has(group)).map(candidate),
   }
 }

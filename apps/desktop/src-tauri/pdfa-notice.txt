@@ -1,0 +1,10 @@
+PDF/A validation uses veraPDF 1.30.4, Copyright veraPDF Consortium.
+veraPDF is available under the Mozilla Public License 2.0 or the GNU General
+Public License 3.0 or later. This distribution uses the MPL option.
+Source code and license: https://github.com/veraPDF/veraPDF-apps/tree/v1.30.4
+MPL 2.0: https://www.mozilla.org/en-US/MPL/2.0/
+The veraPDF application and its dependencies are in pdfa/verapdf/bin/; their
+license notices are also contained in the JAR's META-INF directory.
+
+The Java runtime is built from the JDK supplied by the builder. Its license and
+third-party notices are included in pdfa/runtime/legal/.

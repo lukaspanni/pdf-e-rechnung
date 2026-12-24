@@ -2,6 +2,7 @@ import { mapExtractionResultToDraft } from './draft'
 
 export type {
   AiExtractionAdapter,
+  AddressOccurrenceEvidence,
   CandidateProvenance,
   ExtractionCertainty,
   ExtractionDiagnostic,
@@ -10,6 +11,7 @@ export type {
   ExtractionPlugin,
   ExtractionRunResult,
   ExtractedAmount,
+  ExtractedVatRow,
   ExtractedValue,
   InvoiceExtractionCandidates,
   PluginResult,
@@ -22,6 +24,7 @@ export type {
   TableCandidate,
 } from './context'
 export { createExtractionContext } from './context'
+export { extractAddressBlocks } from './addresses'
 export { runInvoiceExtraction } from './runner'
 export { createAiExtractionPlugin } from './ai-adapter'
 export type {
@@ -34,6 +37,7 @@ export { defaultLineItemHeaderProfiles } from './line-items'
 
 export {
   normalizeCurrency,
+  normalizeBic,
   normalizeIban,
   normalizeVatId,
   parseAmount,

@@ -2,16 +2,80 @@ diff --git a/dist/shared/facturx.ADScKAJE.mjs b/dist/shared/facturx.ADScKAJE.mjs
 index 604d56846b3a8eee2d066fa34ffc08753ab8c1bd..7225d539b190c2bf8d1ddb0e8d6aec3e1503c364 100644
 --- a/dist/shared/facturx.ADScKAJE.mjs
 +++ b/dist/shared/facturx.ADScKAJE.mjs
-@@ -4,6 +4,7 @@ import { PDFDocument } from 'pdf-lib';
- import { mkdtempSync, writeFileSync, readFileSync, copyFileSync } from 'node:fs';
+@@ -1,13 +1,14 @@
+-import { XmlDocument, XsdValidator, XmlValidateError } from 'libxml2-wasm';
++import { XmlDocument, XsdValidator, XmlValidateError, xmlRegisterInputProvider } from 'libxml2-wasm';
+ import { Buffer } from 'node:buffer';
+ import { PDFDocument } from 'pdf-lib';
+-import { mkdtempSync, writeFileSync, readFileSync, copyFileSync } from 'node:fs';
++import { mkdtempSync, writeFileSync, readFileSync, copyFileSync, existsSync, openSync } from 'node:fs';
  import { tmpdir } from 'node:os';
  import { join, resolve } from 'node:path';
-+import { pathToFileURL } from 'node:url';
++import { fileURLToPath, pathToFileURL } from 'node:url';
  import { gunzipSync } from 'node:zlib';
  import SaxonJS from 'saxon-js';
  import { parse } from 'date-fns';
-@@ -280,7 +281,7 @@ async function getFacturxXsd(level) {
-   const url = resolve(join(import.meta.dirname, FACTURX_SCHEMA[level]));
+ import { readFile } from 'node:fs/promises';
+-import { xmlRegisterFsInputProviders } from 'libxml2-wasm/lib/nodejs.mjs';
++import { fsInputProviders, xmlRegisterFsInputProviders } from 'libxml2-wasm/lib/nodejs.mjs';
+-
++
+ async function resolveXml(xml, options = {
+@@ -38,5 +39,12 @@ const FACTURX_SCHEMATRON = /* @__PURE__ */ new Map([
+   ["extended", { sef: `${dir("extended")}/Factur-X_EXTENDED.sef.json.gz`, codedb: `${dir("extended")}/FACTUR-X_EXTENDED_codedb.xml`, codedbName: "FACTUR-X_EXTENDED_codedb.xml" }]
+ ]);
++// Desktop's compiled Bun bundle needs real files for libxml's XSD imports.
++const facturxAssetPath = (path) => resolve(
++  process.argv[2] === "--desktop-ipc" && process.env.EINVOICE_DESKTOP_RESOURCE_DIR
++    ? process.env.EINVOICE_DESKTOP_RESOURCE_DIR
++    : import.meta.dirname,
++  path
++);
+ const _prepared = /* @__PURE__ */ new Map();
+ function prepareStylesheet(level) {
+   const cached = _prepared.get(level);
+@@ -48,8 +56,8 @@ function prepareStylesheet(level) {
+   }
+   const workDir = mkdtempSync(join(tmpdir(), "facturx-sch-"));
+   const sefPath = join(workDir, "schematron.sef.json");
+-  writeFileSync(sefPath, gunzipSync(readFileSync(resolve(import.meta.dirname, config.sef))));
+-  copyFileSync(resolve(import.meta.dirname, config.codedb), join(workDir, config.codedbName));
++  writeFileSync(sefPath, gunzipSync(readFileSync(facturxAssetPath(config.sef))));
++  copyFileSync(facturxAssetPath(config.codedb), join(workDir, config.codedbName));
+   _prepared.set(level, sefPath);
+   return sefPath;
+ }
+@@ -248,6 +256,26 @@ function findXPath(fileDoc, xpath, namespaces) {
+ }
+-
++
+ xmlRegisterFsInputProviders();
++// libxml2-wasm's fs provider does not decode escaped file URL paths.
++function fileUrlPath(url) {
++  try {
++    return url.startsWith("file:") ? fileURLToPath(url) : null;
++  } catch {
++    return null;
++  }
++}
++xmlRegisterInputProvider({
++  ...fsInputProviders,
++  match(url) {
++    const path = fileUrlPath(url);
++    return path !== null && existsSync(path);
++  },
++  open(url) {
++    const path = fileUrlPath(url);
++    if (path === null) return undefined;
++    try { return openSync(path, "r"); } catch { return undefined; }
++  }
++});
+ const _cache = {};
+ async function getXsd(flavor, level, cache = true) {
+   if (cache && flavor in _cache && level in _cache[flavor]) {
+@@ -280,7 +308,7 @@ async function getFacturxXsd(level) {
+-  const url = resolve(join(import.meta.dirname, FACTURX_SCHEMA[level]));
++  const url = facturxAssetPath(FACTURX_SCHEMA[level]);
    const buffer = await readFile(url);
    return await resolveXml(buffer, {
 -    url
@@ -19,3 +83,90 @@ index 604d56846b3a8eee2d066fa34ffc08753ab8c1bd..7225d539b190c2bf8d1ddb0e8d6aec3e
    });
  }
  async function getOrderxXsd(level) {
+diff --git a/dist/shared/facturx.BQpPzQjc.mjs b/dist/shared/facturx.BQpPzQjc.mjs
+index a92448a..e088dce 100644
+--- a/dist/shared/facturx.BQpPzQjc.mjs
++++ b/dist/shared/facturx.BQpPzQjc.mjs
+@@ -50,17 +50,17 @@ function setPDFA3BMetadata({ date, documentId, title, subject, author, producer,
+         <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
+           <dc:creator>
+             <rdf:Seq>
+-              <rdf:li>${author}</rdf:li>
++              <rdf:li>${xmlEscape(author)}</rdf:li>
+             </rdf:Seq>
+           </dc:creator>
+           <dc:title>
+              <rdf:Alt>
+-                <rdf:li xml:lang="x-default">${title}</rdf:li>
++                <rdf:li xml:lang="x-default">${xmlEscape(title)}</rdf:li>
+              </rdf:Alt>
+           </dc:title>
+           <dc:description>
+             <rdf:Alt>
+-              <rdf:li xml:lang="x-default">${subject}</rdf:li>
++              <rdf:li xml:lang="x-default">${xmlEscape(subject)}</rdf:li>
+             </rdf:Alt>
+           </dc:description>
+         </rdf:Description>
+@@ -68,3 +68,3 @@ function setPDFA3BMetadata({ date, documentId, title, subject, author, producer,
+         <rdf:Description rdf:about="" xmlns:pdf="http://ns.adobe.com/pdf/1.3/">
+-          <pdf:Producer>${producer}</pdf:Producer>
++          <pdf:Producer>${xmlEscape(producer)}</pdf:Producer>
+         </rdf:Description>
+@@ -72,5 +72,5 @@ function setPDFA3BMetadata({ date, documentId, title, subject, author, producer,
+         <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/">
+-          <xmp:CreatorTool>${creator}</xmp:CreatorTool>
++          <xmp:CreatorTool>${xmlEscape(creator)}</xmp:CreatorTool>
+           <xmp:CreateDate>${formatDateMetadata({ date })}</xmp:CreateDate>
+           <xmp:ModifyDate>${formatDateMetadata({ date })}</xmp:ModifyDate>
+           <xmp:MetadataDate>${formatDateMetadata({ date })}</xmp:MetadataDate>
+@@ -117,22 +117,31 @@ function setPDFA3BMetadata({ date, documentId, title, subject, author, producer,
+         </rdf:Description>
+         <rdf:Description xmlns:fx="urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#" rdf:about="">
+           <fx:DocumentType>INVOICE</fx:DocumentType>
+-          <fx:DocumentFileName>${filename}</fx:DocumentFileName>
++          <fx:DocumentFileName>${xmlEscape(filename)}</fx:DocumentFileName>
+           <fx:Version>1.0</fx:Version>
+-          <fx:ConformanceLevel>${conformanceLevel}</fx:ConformanceLevel>
++          <fx:ConformanceLevel>${xmlEscape(conformanceLevel)}</fx:ConformanceLevel>
+         </rdf:Description>
+       </rdf:RDF>
+     </x:xmpmeta>
+   <?xpacket end="w"?>
+   `.trim();
+-  const metadataStream = pdf.context.stream(metadataXML, {
++  const metadataBytes = new TextEncoder().encode(metadataXML);
++  const metadataStream = pdf.context.stream(metadataBytes, {
+     Type: "Metadata",
+     Subtype: "XML",
+-    Length: metadataXML.length
++    Length: metadataBytes.length
+   });
+   const metadataStreamRef = pdf.context.register(metadataStream);
+   pdf.catalog.set(PDFName.of("Metadata"), metadataStreamRef);
+ }
++// XML 1.0 disallows these characters even when escaped, including lone surrogates.
++const XML_INVALID_CHARS = /[\u0000-\u0008\v\f\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
++function stripXmlInvalidChars(value) {
++  return String(value ?? "").replace(XML_INVALID_CHARS, "");
++}
++function xmlEscape(value) {
++  return stripXmlInvalidChars(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
++}
+ function formatDateMetadata({ date }) {
+   return `${date.toISOString().split(".")[0]}Z`;
+ }
+@@ -158,6 +167,13 @@ async function generate(options) {
+       meta = baseInfo2PdfMetadata(info);
+     }
+     meta.date ||= /* @__PURE__ */ new Date();
++    meta = {
++      ...meta,
++      title: stripXmlInvalidChars(meta.title),
++      subject: stripXmlInvalidChars(meta.subject),
++      author: stripXmlInvalidChars(meta.author),
++      keywords: (meta.keywords ?? []).map(stripXmlInvalidChars)
++    };
+     let description = "";
+     let filename = "";
+     let conformanceLevel = "";

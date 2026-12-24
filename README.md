@@ -35,11 +35,61 @@ deployment adapter; Azure Functions and its HTTP types stay in that app. The
 Factur-X library is isolated in `@app/zugferd-adapter`. Replacing Azure later
 means implementing a new platform adapter, not changing invoice generation.
 
-Generation is stateless: verified invoice plus source PDF enter memory, a
-validated EN 16931 PDF is returned. The Flex Consumption Terraform config uses
+Generation is stateless: a verified invoice and source PDF enter memory, and a
+PDF with embedded EN 16931 XML is returned only after XML checks and an
+independent PDF/A-3b validation of the **final PDF**. Validation fails closed:
+nonconforming PDFs and validator failures prevent export. Input PDFs are not
+converted; use a suitable PDF/A source. A PDF/A pass alone does not establish
+full ZUGFeRD conformance or visual/XML agreement.
+The Flex Consumption Terraform config uses
 512 MB instances and configures no Always Ready instances. Its storage account
 is limited to Functions deployment/runtime infrastructure, not invoice data;
-generated invoice documents are never persisted.
+the application does not persist generated invoice documents there. veraPDF
+may write decoded PDF content to a private temporary directory, removed after
+validation. An abrupt machine or process crash can leave restricted temporary
+files behind. Protect the runtime's temporary storage and review stale
+`einvoice-pdfa-*` / `einvoice-desktop-*` directories when no export is running.
+
+For the Node HTTP server and Azure Functions, install veraPDF CLI 1.30.4 and a
+Java 21 runtime, then set `EINVOICE_VERAPDF_JAR` to the absolute path of
+`cli-1.30.4.jar` and `EINVOICE_JAVA_EXECUTABLE` to the Java executable. Both
+must be available within the deployed environment. The PDF is passed to the
+validator over a local process pipe, not sent to an external service. Each
+worker allows one validation at a time, with a 60-second timeout and a 192 MiB
+Java heap limit; the Azure 512 MiB configuration has not been load-tested with
+this validator. On non-Windows hosts, an abruptly killed worker may leave its
+validator process running; monitor and terminate stale processes after a crash.
+
+**Release blocker:** do not use this build for real invoices. Automatic payable
+detection does not establish that all payment amounts in a PDF were understood;
+unrecognized wording or layout can allow an incorrect amount due to be exported.
+For example, `Noch zu überweisen: 69,00 EUR` is not currently recognized as a
+payable amount. Manual confirmation and the checks below do not close this gap.
+
+**Payment limitation:** the XML uses the gross total as the amount due.
+Prepayments, payment rounding and other adjustments are not modeled. The
+reviewer must separately enter the unconditional amount printed as due, compare
+it with the current PDF's gross, currency and payment information, and confirm
+the comparison. Export requires it to equal the gross total; recognizable
+contradictory payment amounts also block export. Conditional Skonto amounts are
+not the unconditional amount due. This check is not a guarantee of visual/PDF
+agreement: the reviewer can enter a false amount, and automatic detection is
+incomplete. Do not export unsupported invoices.
+Payment review metadata can include source-text excerpts and is sent to the
+configured generation service with the invoice; it is not embedded in the XML.
+Its change-detection binding is not an authenticity check: API callers can
+fabricate a review, and the service cannot independently verify the PDF visually.
+The review is bound to the exact PDF bytes by SHA-256; a missing hash or a
+different PDF blocks export at the service and direct PDF-generation boundaries.
+This detects accidental replacement, not a forged review. Detection looks for
+explicit German payable labels and decimal amounts in extracted PDF text,
+including same-line positioned fragments. It can miss other wording, scans,
+fragmented or multi-line layouts and misleading context, and can report false
+positives. Always compare the entire original PDF; detection is not a substitute
+for review.
+
+For 0% VAT the reviewer must choose and confirm the category and, for exemption
+or reverse charge, its reason. Review does not establish legal correctness.
 
 The same multipart endpoint also runs as a plain Node HTTP server, without Azure
 Functions Core Tools or Azure resources. Start `pnpm dev:api` in one terminal
@@ -49,10 +99,21 @@ default; Vite proxies `/api` to it. Set `PORT` to override the API port, or set
 
 ## Desktop app
 
-The Tauri desktop wrapper serves the same web app and starts the local HTTP
-backend as a standalone Bun sidecar. Bun compiles the backend and runtime into
-a target-specific executable, including for cross-compilation. Bun and Rust are
-required.
+The Tauri desktop wrapper serves the same web app and starts a private bundled
+Bun sidecar for each export, communicating through Tauri IPC and process pipes.
+Desktop exports do not use the HTTP server or port 7071. Bun compiles the backend
+and runtime into a target-specific executable, including for cross-compilation;
+the build also packages the XML validation schemas. Bun and Rust are required.
+The build additionally requires a JDK 21 with `jlink`; it downloads the pinned
+veraPDF 1.30.4 installer and verifies its SHA-256 before building a bundled Java
+runtime and validator. For offline builds, set `EINVOICE_VERAPDF_INSTALLER` to
+the previously downloaded installer ZIP. First build requires network access
+unless that file is provided.
+
+veraPDF is distributed under MPL-2.0 or GPL-3.0-or-later; its source and
+licenses are available at [veraPDF/veraPDF-apps](https://github.com/veraPDF/veraPDF-apps/tree/v1.30.4).
+Third-party notices are included in the veraPDF JAR and Java runtime's `legal`
+directory. The Java runtime inherits the license of the JDK used to build it.
 
 ```bash
 pnpm desktop       # development
@@ -60,6 +121,12 @@ pnpm desktop:build # release bundle
 ```
 
 Press F12 in the desktop app to open WebView DevTools.
+
+The Windows installer workflow builds an NSIS artifact for pull requests and
+publishes a GitHub release when a `v<version>` tag matching the Tauri version is
+pushed. Prerelease versions publish as GitHub prereleases; a public prerelease
+is not private. Code signing is not configured, so Windows may warn about the
+unsigned installer.
 
 ## Azure infrastructure with Terraform / OpenTofu
 

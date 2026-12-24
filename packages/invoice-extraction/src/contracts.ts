@@ -1,7 +1,7 @@
 import type { BoundingBox, DocumentModel } from '@app/pdf-core'
 import type { ExtractionContext } from './context'
 import type { ExtractedLine, LineItemExtractionOptions } from './line-items'
-import type { InvoiceDraft } from '@app/invoice-core'
+import type { FieldSource, InvoiceDraft } from '@app/invoice-core'
 import type { SemanticDocument } from './semantic'
 
 export type ExtractionCertainty = 'low' | 'medium' | 'high'
@@ -12,6 +12,16 @@ export type CandidateProvenance = {
   description?: string
 }
 
+/** A complete address occurrence, with geometry from exactly one PDF page. */
+export type AddressOccurrenceEvidence = {
+  page: number
+  sourceText: string
+  sourceItemIds: Array<string>
+  boundingBox: BoundingBox
+  role?: 'seller' | 'buyer'
+  label?: string
+}
+
 export type ExtractedValue<T> = {
   value: T
   certainty: ExtractionCertainty
@@ -20,19 +30,48 @@ export type ExtractedValue<T> = {
   sourceItemIds: Array<string>
   provenance?: CandidateProvenance
   alternateEvidence?: Array<CandidateProvenance>
+  alternateLocations?: Array<FieldSource>
+  /** Full-page copy proposal for this occurrence, not value-based deduplication. */
+  pageCopy?: {
+    originalPage: number
+    decision: 'pending' | 'collapsed' | 'kept'
+  }
   boundingBox?: BoundingBox
   label?: string
   labelDistance?: number
+  addressOccurrences?: Array<AddressOccurrenceEvidence>
+  addressCountryCode?: string
+  textSegments?: FieldSource['textSegments']
+  fieldSources?: Partial<Record<keyof ExtractedLine, FieldSource>>
+  tableContext?: string
 }
 
 export type ExtractedAmount = { minor: number; currency?: string }
+export type ExtractedVatRow =
+  | {
+      kind: 'complete'
+      rate: ExtractedValue<number>
+      base: ExtractedValue<ExtractedAmount>
+      tax: ExtractedValue<ExtractedAmount>
+    }
+  | {
+      kind: 'partial'
+      rate: ExtractedValue<number>
+      base: ExtractedValue<ExtractedAmount> | null
+      tax: ExtractedValue<ExtractedAmount> | null
+      /** Independent net and gross rows bounding one printed tax row. */
+      singleTaxSection?: { net: FieldSource; gross: FieldSource }
+    }
 export type InvoiceExtractionCandidates = {
   ibans: Array<ExtractedValue<string>>
+  /** Optional for compatibility with existing plugin and candidate producers. */
+  bics?: Array<ExtractedValue<string>>
   vatIds: Array<ExtractedValue<string>>
   dates: Array<ExtractedValue<string>>
   deliveryDates: Array<ExtractedValue<string>>
   amounts: Array<ExtractedValue<ExtractedAmount>>
   taxRates: Array<ExtractedValue<number>>
+  vatRows: Array<ExtractedValue<ExtractedVatRow>>
   currencies: Array<ExtractedValue<string>>
   invoiceNumbers: Array<ExtractedValue<string>>
   dueDates: Array<ExtractedValue<string>>

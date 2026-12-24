@@ -86,7 +86,7 @@ describe('configured invoice extraction', () => {
       certainty: 'high',
     })
     expect(result.vatIds[0]?.value).toBe('DE123456789')
-    expect(result.amounts[0]?.value).toEqual({ minor: 119000, currency: 'EUR' })
+    expect(result.amounts).toEqual([])
     expect(result.taxRates[0]?.value).toBe(19)
     expect(result.currencies.map((candidate) => candidate.value)).toEqual([
       'EUR',
@@ -122,6 +122,492 @@ describe('configured invoice extraction', () => {
       value: 'INV-2026-42',
       certainty: 'high',
     })
+  })
+
+  it('extracts explicit Rechnung Nr and Nummer aliases with value evidence', async () => {
+    for (const text of [
+      'Rechnung Nr: TEST-1001',
+      'Rechnung Nr. TEST-1001',
+      'Rechnung Nummer: TEST-1001',
+      'Rechnung-Nr.: TEST-1001',
+      '  Rechnung Nr: TEST-1001  ',
+    ]) {
+      const result = await runInvoiceExtraction(
+        document([{ id: 'header', text, boundingBox: box(10) }]),
+      )
+      expect(result.candidates.invoiceNumbers[0]).toMatchObject({
+        value: 'TEST-1001',
+        certainty: 'high',
+        sourceText: text,
+        sourceItemIds: ['header'],
+        boundingBox: box(10),
+      })
+      expect(result.draft.number).toMatchObject({
+        value: 'TEST-1001',
+        extractionMethod: 'deterministic',
+        source: { sourceItemIds: ['header'] },
+      })
+    }
+    const separate = await runInvoiceExtraction(
+      document([
+        { id: 'value', text: 'TEST-1001', boundingBox: box(90) },
+        { id: 'label', text: 'Rechnung Nr:', boundingBox: box(10) },
+      ]),
+    )
+    expect(separate.draft.number).toMatchObject({
+      value: 'TEST-1001',
+      source: { sourceText: 'TEST-1001', sourceItemIds: ['value'] },
+    })
+    const competing = await runInvoiceExtraction(
+      document([
+        { id: 'label', text: 'Rechnung Nr:', boundingBox: box(10, 120) },
+        {
+          id: 'customer-label',
+          text: 'Kundennummer',
+          boundingBox: box(10, 100),
+        },
+        { id: 'customer-value', text: 'CUST-99', boundingBox: box(90, 100) },
+      ]),
+    )
+    expect(competing.candidates.invoiceNumbers).toEqual([])
+    expect(competing.draft.number.value).toBeUndefined()
+  })
+
+  it('does not let semantic fallback turn ambiguous prose or dates into invoice numbers', async () => {
+    for (const text of [
+      'Rechnung der Beratung',
+      'Rechnung Nr:',
+      'Rechnung Nr: 20.04.2025',
+      'Rechnung Nr: 20/04/2025',
+      'Rechnung Nr: 2025-04-20',
+      'Rechnung Nr: der Beratung',
+      'Rechnung Nummerierung: TEST-1001',
+    ]) {
+      const result = await runInvoiceExtraction(
+        document([{ id: 'text', text }]),
+      )
+      expect(result.candidates.invoiceNumbers).toEqual([])
+      expect(result.draft.number.value).toBeUndefined()
+    }
+  })
+
+  it('associates header number and date by geometry, not PDF item order', async () => {
+    const items = [
+      { id: 'title', text: 'Rechnung', boundingBox: box(10, 500) },
+      { id: 'customer', text: 'CUST-73', boundingBox: box(160, 460) },
+      { id: 'number', text: 'INV-42', boundingBox: box(10, 460) },
+      { id: 'number-label', text: 'Nummer', boundingBox: box(10, 480) },
+      {
+        id: 'customer-label',
+        text: 'Kundennummer',
+        boundingBox: box(160, 480),
+      },
+      { id: 'date', text: '12.03.2025', boundingBox: box(310, 460) },
+      { id: 'date-label', text: 'Datum', boundingBox: box(310, 480) },
+      { id: 'slip-title', text: 'Lieferschein', boundingBox: box(10, 250) },
+      { id: 'slip-label', text: 'Datum', boundingBox: box(10, 230) },
+      { id: 'slip-date', text: '19.03.2025', boundingBox: box(10, 210) },
+    ]
+    for (const ordered of [items, [...items].reverse()]) {
+      const result = await runInvoiceExtraction(document(ordered))
+      expect(result.candidates.invoiceNumbers[0]).toMatchObject({
+        value: 'INV-42',
+        sourceText: 'INV-42',
+        sourceItemIds: ['number'],
+        boundingBox: box(10, 460),
+        label: 'Nummer',
+      })
+      expect(
+        result.candidates.invoiceNumbers.map((item) => item.value),
+      ).not.toContain('CUST-73')
+      expect(result.candidates.dates[0]).toMatchObject({
+        value: '2025-03-12',
+        sourceText: '12.03.2025',
+        sourceItemIds: ['date'],
+        boundingBox: box(310, 460),
+        label: 'Datum',
+      })
+      expect(result.candidates.dates.map((item) => item.value)).not.toContain(
+        '2025-03-19',
+      )
+      expect(result.candidates.deliveryDates).toEqual([])
+      const draft = mapExtractionResultToDraft(result)
+      expect(draft.number.source?.sourceItemIds).toContain('number')
+      expect(draft.issueDate.source?.sourceItemIds).toContain('date')
+      const previous = structuredClone(result.draft)
+      previous.number = {
+        ...previous.number,
+        value: 'EDITED',
+        status: 'user-edited',
+      }
+      previous.issueDate = {
+        ...previous.issueDate,
+        value: '2025-01-01',
+        status: 'user-confirmed',
+      }
+      const rerun = await runInvoiceExtraction(document(ordered), {
+        existingDraft: previous,
+      })
+      expect(rerun.draft.number).toEqual(previous.number)
+      expect(rerun.draft.issueDate).toEqual(previous.issueDate)
+    }
+  })
+
+  it('rejects prose, competing references and unsupported geometry', async () => {
+    const result = await extractWithPlugins({
+      pages: [
+        {
+          number: 1,
+          textItems: [
+            { id: 'prose', text: 'Rechnung der Beratung' },
+            { id: 'label', text: 'Invoice No.', boundingBox: box(10, 500) },
+            {
+              id: 'reference-label',
+              text: 'Order number',
+              boundingBox: box(10, 480),
+            },
+            { id: 'reference', text: 'PO-34', boundingBox: box(90, 480) },
+            { id: 'distant', text: 'INV-99', boundingBox: box(400, 500) },
+            { id: 'no-box-label', text: 'Rechnungsnummer' },
+            { id: 'no-box-value', text: 'INV-88' },
+            {
+              id: 'date-label',
+              text: 'Rechnungsdatum',
+              boundingBox: box(10, 300),
+            },
+            { id: 'far-date', text: '01.02.2025', boundingBox: box(400, 300) },
+          ],
+        },
+        {
+          number: 2,
+          textItems: [
+            { id: 'other-page', text: 'INV-55', boundingBox: box(90, 500) },
+            { id: 'other-date', text: '02.02.2025', boundingBox: box(90, 300) },
+          ],
+        },
+      ],
+    })
+    expect(result.invoiceNumbers).toEqual([])
+    expect(result.dates.every((date) => date.certainty !== 'high')).toBe(true)
+    expect(result.deliveryDates).toEqual([])
+  })
+
+  it('pairs same-row values despite different box heights', async () => {
+    const result = await extractWithPlugins(
+      document([
+        {
+          id: 'value',
+          text: 'INV-42',
+          boundingBox: { x: 90, y: 96, width: 50, height: 20 },
+        },
+        {
+          id: 'label',
+          text: 'Rechnungs-Nr.',
+          boundingBox: { x: 10, y: 100, width: 70, height: 10 },
+        },
+      ]),
+    )
+    expect(result.invoiceNumbers[0]).toMatchObject({
+      value: 'INV-42',
+      sourceItemIds: ['value'],
+    })
+  })
+
+  it('recognizes a spaced invoice heading without confusing an inline slip reference for a section', async () => {
+    const result = await extractWithPlugins(
+      document([
+        { id: 'title', text: 'R e c h n u n g', boundingBox: box(10, 500) },
+        {
+          id: 'slip-reference',
+          text: 'Lieferschein: 21.04.2025',
+          boundingBox: box(300, 480),
+        },
+        { id: 'number', text: 'INV-42', boundingBox: box(90, 460) },
+        { id: 'date', text: '20.04.2025', boundingBox: box(260, 460) },
+        { id: 'number-label', text: 'Nummer', boundingBox: box(10, 460) },
+        { id: 'date-label', text: 'Datum', boundingBox: box(180, 460) },
+      ]),
+    )
+    expect(result.invoiceNumbers[0]).toMatchObject({
+      value: 'INV-42',
+      sourceItemIds: ['number'],
+    })
+    expect(result.dates.map((item) => item.value)).toEqual(['2025-04-20'])
+    expect(result.dates[0]).toMatchObject({
+      certainty: 'medium',
+      sourceItemIds: ['date'],
+    })
+  })
+
+  it('ranks an explicit invoice date above a generic header date', async () => {
+    const result = await extractWithPlugins(
+      document([
+        { id: 'title', text: 'Invoice', boundingBox: box(10, 500) },
+        {
+          id: 'generic-date',
+          text: 'Datum: 20.04.2025',
+          boundingBox: box(10, 480),
+        },
+        {
+          id: 'explicit-label',
+          text: 'Rechnungsdatum',
+          boundingBox: box(10, 450),
+        },
+        { id: 'explicit-date', text: '21.04.2025', boundingBox: box(90, 450) },
+      ]),
+    )
+    expect(result.dates.map((item) => item.value)).toEqual([
+      '2025-04-21',
+      '2025-04-20',
+    ])
+  })
+
+  it('does not promote detached or geometry-free slip dates', async () => {
+    const result = await extractWithPlugins(
+      document([
+        { id: 'title', text: 'Invoice', boundingBox: box(10, 500) },
+        {
+          id: 'invoice-date',
+          text: 'Datum: 20.04.2025',
+          boundingBox: box(10, 480),
+        },
+        { id: 'slip', text: 'Lieferschein', boundingBox: box(10, 300) },
+        { id: 'slip-date-label', text: 'Datum', boundingBox: box(10, 280) },
+        { id: 'detached-date', text: '21.04.2025', boundingBox: box(10, 200) },
+        { id: 'unboxed-date', text: '22.04.2025' },
+      ]),
+    )
+    expect(result.dates.map((item) => item.value)).toEqual(['2025-04-20'])
+    expect(result.deliveryDates).toEqual([])
+  })
+
+  it('does not guess between multiple inline dates or date roles', async () => {
+    const result = await extractWithPlugins(
+      document([
+        {
+          id: 'ambiguous',
+          text: 'Rechnungsdatum 20.04.2025 Leistungsdatum 21.04.2025',
+        },
+      ]),
+    )
+    expect(result.dates).toEqual([])
+    expect(result.deliveryDates).toEqual([])
+  })
+
+  it('does not treat a slash-formatted date as an invoice number', async () => {
+    for (const date of ['20/04/2025', '2025/04/20']) {
+      const result = await extractWithPlugins(
+        document([
+          { id: 'label', text: 'Invoice No.', boundingBox: box(10) },
+          { id: 'date', text: date, boundingBox: box(90) },
+        ]),
+      )
+      expect(result.invoiceNumbers).toEqual([])
+    }
+  })
+
+  it('does not assign a separate date range or borrow a date after an invalid inline date', async () => {
+    const range = await extractWithPlugins(
+      document([
+        { id: 'label', text: 'Leistungsdatum', boundingBox: box(10) },
+        {
+          id: 'range',
+          text: '20.04.2025 - 21.04.2025',
+          boundingBox: box(90),
+        },
+      ]),
+    )
+    expect(range.deliveryDates).toEqual([])
+    expect(range.dates).toEqual([])
+
+    const invalid = await extractWithPlugins(
+      document([
+        {
+          id: 'label',
+          text: 'Rechnungsdatum: 30.02.2025',
+          boundingBox: box(10),
+        },
+        { id: 'other', text: '21.04.2025', boundingBox: box(90) },
+      ]),
+    )
+    expect(invalid.dates.every((date) => date.certainty !== 'high')).toBe(true)
+  })
+
+  it('offers a date equally claimed by different roles only as uncertain', async () => {
+    const result = await extractWithPlugins(
+      document([
+        { id: 'issue', text: 'Rechnungsdatum', boundingBox: box(10, 120) },
+        { id: 'delivery', text: 'Leistungsdatum', boundingBox: box(10, 120) },
+        { id: 'date', text: '20.04.2025', boundingBox: box(90, 120) },
+      ]),
+    )
+    expect(result.dates).toMatchObject([
+      { value: '2025-04-20', certainty: 'low', sourceItemIds: ['date'] },
+    ])
+    expect(result.deliveryDates).toEqual([])
+    expect(mapExtractionResultToDraft(result).issueDate).toMatchObject({
+      value: '2025-04-20',
+      status: 'uncertain',
+      confidence: 'low',
+    })
+  })
+
+  it('retains equally close date readings as uncertain alternatives', async () => {
+    const items = [
+      { id: 'number-label', text: 'Invoice No.', boundingBox: box(10, 200) },
+      { id: 'number-a', text: 'INV-42', boundingBox: box(90, 200) },
+      { id: 'number-b', text: 'INV-43', boundingBox: box(90, 200) },
+      { id: 'date-label', text: 'Rechnungsdatum', boundingBox: box(10, 100) },
+      { id: 'date-a', text: '20.04.2025', boundingBox: box(90, 100) },
+      { id: 'date-b', text: '21.04.2025', boundingBox: box(90, 100) },
+    ]
+    for (const ordered of [items, [...items].reverse()]) {
+      const result = await extractWithPlugins(document(ordered))
+      expect(result.invoiceNumbers).toEqual([])
+      expect(result.dates).toMatchObject([
+        { value: '2025-04-20', certainty: 'low' },
+        { value: '2025-04-21', certainty: 'low' },
+      ])
+      expect(mapExtractionResultToDraft(result).issueDate).toMatchObject({
+        value: '2025-04-20',
+        status: 'uncertain',
+        alternatives: [
+          { value: '2025-04-21', source: { sourceItemIds: ['date-b'] } },
+        ],
+      })
+    }
+  })
+
+  it('retains the closest evidence when a labelled value is repeated', async () => {
+    const result = await extractWithPlugins(
+      document([
+        { id: 'near-label', text: 'Rechnungsdatum', boundingBox: box(10, 120) },
+        { id: 'near-date', text: '20.04.2025', boundingBox: box(72, 120) },
+        { id: 'far-label', text: 'Rechnungsdatum', boundingBox: box(10, 80) },
+        { id: 'far-date', text: '20.04.2025', boundingBox: box(130, 80) },
+      ]),
+    )
+    expect(result.dates[0]).toMatchObject({
+      value: '2025-04-20',
+      sourceItemIds: ['near-date'],
+      boundingBox: box(72, 120),
+    })
+  })
+
+  it('does not infer EU currency from adjacent version or reference text', async () => {
+    const result = await extractWithPlugins(
+      document([
+        { id: 'reference', text: 'Version 12.34', boundingBox: box(10) },
+        { id: 'eu', text: 'EU', boundingBox: box(72) },
+      ]),
+    )
+    expect(result.currencies).toEqual([])
+  })
+
+  it('ranks integer amounts with recognised currency above incidental mentions', async () => {
+    const result = await extractWithPlugins(
+      document([
+        { id: 'mention', text: 'Payment in USD', boundingBox: box(10, 200) },
+        { id: 'total', text: 'Gesamt 1200 EUR', boundingBox: box(10, 100) },
+      ]),
+    )
+    expect(result.currencies[0]).toMatchObject({
+      value: 'EUR',
+      sourceItemIds: ['total'],
+      certainty: 'medium',
+    })
+
+    const split = await extractWithPlugins(
+      document([
+        { id: 'amount', text: '1200', boundingBox: box(10) },
+        { id: 'currency', text: 'eur', boundingBox: box(72) },
+      ]),
+    )
+    expect(split.currencies[0]).toMatchObject({
+      value: 'EUR',
+      sourceItemIds: ['currency', 'amount'],
+      certainty: 'medium',
+    })
+
+    const prefix = await extractWithPlugins(
+      document([{ id: 'amount', text: 'Total EUR 1200' }]),
+    )
+    expect(prefix.currencies[0]).toMatchObject({
+      value: 'EUR',
+      sourceItemIds: ['amount'],
+      certainty: 'medium',
+    })
+  })
+
+  it('preserves header extraction for the tracked sample invoice layout', async () => {
+    const result = await runInvoiceExtraction(
+      document([
+        {
+          id: 'heading',
+          text: 'Rechnung #RE-2026-0042',
+          boundingBox: box(10, 500),
+        },
+        { id: 'date', text: 'Berlin, 28.09.2026', boundingBox: box(350, 500) },
+        { id: 'line', text: '210,08€', boundingBox: box(440, 476) },
+        { id: 'total-label', text: 'Gesamt:', boundingBox: box(385, 392) },
+        { id: 'total', text: '300,00€', boundingBox: box(454, 392) },
+      ]),
+    )
+    expect(result.draft.number.value).toBe('RE-2026-0042')
+    expect(result.draft.issueDate.value).toBe('2026-09-28')
+    expect(result.draft.currency).toMatchObject({
+      value: 'EUR',
+      source: { sourceItemIds: ['total'] },
+    })
+  })
+
+  it('links currency to nearby money and keeps contextual EU uncertain', async () => {
+    expect(normalizeCurrency('EU')).toBeNull()
+    const result = await runInvoiceExtraction(
+      document([
+        { id: 'mention', text: 'Payment in USD', boundingBox: box(10, 500) },
+        { id: 'gross-label', text: 'Gesamt', boundingBox: box(10, 200) },
+        { id: 'amount', text: '125,50', boundingBox: box(110, 200) },
+        {
+          id: 'currency',
+          text: 'EU',
+          boundingBox: { x: 172, y: 200, width: 15, height: 12 },
+        },
+        { id: 'prose-eu', text: 'EU regulations', boundingBox: box(10, 100) },
+        { id: 'far-eu', text: 'EU', boundingBox: box(300, 100) },
+      ]),
+    )
+    expect(result.candidates.currencies[0]).toMatchObject({
+      value: 'EUR',
+      certainty: 'low',
+      sourceText: 'EU',
+      sourceItemIds: ['currency', 'amount'],
+    })
+    expect(
+      result.candidates.currencies.filter((item) => item.value === 'EUR'),
+    ).toHaveLength(1)
+    expect(mapExtractionResultToDraft(result).currency).toMatchObject({
+      value: 'EUR',
+      status: 'uncertain',
+    })
+    const recognized = await extractWithPlugins(
+      document([
+        { id: 'amount', text: '52,10', boundingBox: box(10) },
+        { id: 'currency', text: '€', boundingBox: box(72) },
+      ]),
+    )
+    expect(recognized.currencies[0]).toMatchObject({
+      value: 'EUR',
+      sourceItemIds: ['currency', 'amount'],
+    })
+    const unrelated = await extractWithPlugins(
+      document([
+        { id: 'far-eu', text: 'EU', boundingBox: box(300, 100) },
+        { id: 'prose-eu', text: 'EU regulations', boundingBox: box(10, 100) },
+        { id: 'amount', text: '52,10', boundingBox: box(10, 50) },
+      ]),
+    )
+    expect(unrelated.currencies).toEqual([])
   })
 
   it('recognizes German invoice numbers following Rechnung with a separator', async () => {
@@ -192,15 +678,20 @@ describe('configured invoice extraction', () => {
     )
 
     expect(result.netTotals[0]?.value.minor).toBe(25210)
-    expect(result.taxTotals[0]?.value.minor).toBe(4790)
+    expect(result.taxTotals[0]).toMatchObject({
+      value: { minor: 4790 },
+      certainty: 'medium',
+      provenance: { source: 'generated', description: 'single-row-tax-total' },
+    })
+    expect(result.vatRows[0]?.value.tax?.value.minor).toBe(4790)
     expect(result.grossTotals[0]?.value.minor).toBe(30000)
-    expect(result.taxTotals[0]?.label).toBe('19% Mehrwertsteuer:')
+    expect(result.vatRows[0]?.value.tax?.label).toBe('Mehrwertsteuer')
   })
 
   it('extracts integer money amounts when a currency is present', async () => {
     const result = await extractWithPlugins(
       document([
-        { id: 'net', text: 'Nettosumme 1.200 EUR', boundingBox: box(10) },
+        { id: 'net', text: 'Nettosumme 1200 EUR', boundingBox: box(10) },
         { id: 'gross', text: 'Gesamt 1200 €', boundingBox: box(10, 80) },
       ]),
     )
@@ -217,7 +708,7 @@ describe('configured invoice extraction', () => {
     )
   })
 
-  it('retains competing money candidates as alternatives on draft totals', async () => {
+  it('does not present unrelated line prices as total alternatives', async () => {
     const result = await runInvoiceExtraction(
       document([
         { id: 'line-amount', text: '210,08€', boundingBox: box(440, 476) },
@@ -227,13 +718,8 @@ describe('configured invoice extraction', () => {
     )
     const draft = mapExtractionResultToDraft(result)
 
-    expect(draft.netTotalMinor.value).toBe(25210)
-    expect(draft.netTotalMinor.alternatives).toEqual(
-      expect.arrayContaining([expect.objectContaining({ value: 21008 })]),
-    )
-    expect(
-      draft.netTotalMinor.alternatives?.[0]?.source?.sourceItemIds,
-    ).toEqual(['line-amount'])
+    expect(draft.netTotalMinor.value).toBeUndefined()
+    expect(draft.netTotalMinor.alternatives).toBeUndefined()
   })
 
   it('finds unlabelled multi-line German address blocks but rejects prose', async () => {
@@ -396,7 +882,7 @@ describe('configured invoice extraction', () => {
     ])
   })
 
-  it('derives DE for plausible five-digit German address blocks', async () => {
+  it('does not infer country from a five-digit postcode', async () => {
     const result = await runInvoiceExtraction({
       pages: [
         {
@@ -437,14 +923,8 @@ describe('configured invoice extraction', () => {
       ],
     })
     const draft = mapExtractionResultToDraft(result)
-    expect(draft.seller.countryCode).toMatchObject({
-      value: 'DE',
-      status: 'uncertain',
-    })
-    expect(draft.buyer.countryCode).toMatchObject({
-      value: 'DE',
-      status: 'uncertain',
-    })
+    expect(draft.seller.countryCode).toEqual({ status: 'missing' })
+    expect(draft.buyer.countryCode).toEqual({ status: 'missing' })
   })
 
   it('distinguishes service date from invoice issue date', async () => {
@@ -473,7 +953,7 @@ describe('configured invoice extraction', () => {
     })
   })
 
-  it('derives a due date only from one labelled issue date and one relative term', async () => {
+  it('does not infer an anchor for an unanchored relative term', async () => {
     const result = await extractWithPlugins(
       document([
         { id: 'date-label', text: 'Rechnungsdatum', boundingBox: box(10, 100) },
@@ -485,11 +965,7 @@ describe('configured invoice extraction', () => {
         },
       ]),
     )
-    expect(result.dueDates[0]).toMatchObject({
-      value: '2026-10-06',
-      certainty: 'high',
-      sourceItemIds: ['terms'],
-    })
+    expect(result.dueDates).toHaveLength(0)
     const ambiguous = await extractWithPlugins(
       document([
         {
@@ -674,7 +1150,7 @@ describe('configured invoice extraction', () => {
     ])
     expect(
       draft.vatBreakdown.map((vat) => vat.taxableAmountMinor.value),
-    ).toEqual([10000, 5000])
+    ).toEqual([undefined, undefined])
     expect(draft.vatBreakdown.map((vat) => vat.taxAmountMinor.value)).toEqual([
       1900, 350,
     ])
@@ -807,14 +1283,12 @@ describe('configured invoice extraction', () => {
       {
         description:
           'IT-Beratung und Prozessanalyse – September 2026 (2 Stunden)',
-        quantity: 1,
-        unitPriceMinor: 21008,
+        position: '1',
         netAmountMinor: 21008,
       },
       {
         description: 'Dokumentation und Handlungsempfehlungen',
-        quantity: 1,
-        unitPriceMinor: 4202,
+        position: '2',
         netAmountMinor: 4202,
       },
     ])
@@ -881,14 +1355,10 @@ describe('configured invoice extraction', () => {
     expect(result.lines.map((line) => line.value)).toEqual([
       {
         description: 'Consulting',
-        quantity: 1,
-        unitPriceMinor: 10000,
         netAmountMinor: 10000,
       },
       {
         description: 'Documentation',
-        quantity: 1,
-        unitPriceMinor: 5000,
         netAmountMinor: 5000,
       },
     ])

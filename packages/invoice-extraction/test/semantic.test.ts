@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { editDraftField } from '@app/invoice-core'
 import {
+  createExtractionContext,
   createMockSemanticPlugin,
   createSemanticDocument,
   mapExtractionResultToDraft,
@@ -38,6 +39,51 @@ const doc: DocumentModel = {
 }
 
 describe('semantic extraction boundary', () => {
+  it('uses explicit invoice-number labels without falling back to prose or dates', async () => {
+    const input: DocumentModel = {
+      pages: [
+        {
+          number: 1,
+          textItems: [
+            { id: 'number', text: 'Rechnung Nr: TEST-1001' },
+            { id: 'prose', text: 'Rechnung der Beratung' },
+            { id: 'date', text: 'Rechnung Nr: 20/04/2025' },
+          ],
+        },
+      ],
+    }
+    const result = await runInvoiceExtraction(input)
+    const semantic = createSemanticDocument(input, result)
+    expect(semantic.pages[0]?.textBlocks[0]?.detectedLabels).toContain(
+      'invoice-number',
+    )
+    expect(semantic.pages[0]?.textBlocks[1]?.detectedLabels).not.toContain(
+      'invoice-number',
+    )
+    const pluginResult = await createMockSemanticPlugin().run(
+      {
+        ...createExtractionContext(input),
+        phase: 'semantic',
+        semantic: {
+          document: semantic,
+          draft: mapExtractionResultToDraft(result),
+          sourceDocument: input,
+        },
+      },
+      {},
+    )
+    expect(pluginResult.semanticResult).toEqual({
+      fields: [
+        {
+          path: 'number',
+          value: 'TEST-1001',
+          confidence: 'medium',
+          sourceBlockIds: ['number'],
+        },
+      ],
+    })
+  })
+
   it('builds compact normalized input with labels and deterministic results', async () => {
     const deterministic = await runInvoiceExtraction(doc)
     const semantic = createSemanticDocument(doc, deterministic)
@@ -152,23 +198,22 @@ describe('semantic extraction boundary', () => {
     )
     expect(merged.number.value).toBe('EDITED')
     expect(merged.payment.terms).toMatchObject({
-      value: '14 Tage netto',
-      extractionMethod: 'semantic',
+      value: 'Zahlbar innerhalb von 14 Tagen',
+      extractionMethod: 'deterministic',
       status: 'uncertain',
       source: { sourceItemIds: ['term'], page: 1 },
+      alternatives: [expect.objectContaining({ value: '14 Tage netto' })],
     })
   })
 
   it('runs the mock extractor end-to-end and preserves edits across reruns', async () => {
     const deterministic = await runInvoiceExtraction(doc)
-    const first = await runInvoiceExtraction(doc, {
-      pluginsById: [createMockSemanticPlugin()],
-    })
+    const first = await runInvoiceExtraction(doc)
     expect(deterministic.diagnostics).toEqual([])
     expect(first.draft).toBeDefined()
     expect(first.draft.number.value).toBe('RE-42')
     expect(first.draft.payment.terms).toMatchObject({
-      extractionMethod: 'semantic',
+      extractionMethod: 'deterministic',
     })
     expect(first.draft.payment.reference).toMatchObject({
       value: 'CUST-55',
@@ -177,7 +222,6 @@ describe('semantic extraction boundary', () => {
     const edited = structuredClone(first.draft!)
     edited.payment.terms = editDraftField(edited.payment.terms, 'Sofort')
     const rerun = await runInvoiceExtraction(doc, {
-      pluginsById: [createMockSemanticPlugin()],
       existingDraft: edited,
     })
     expect(rerun.draft?.payment.terms).toMatchObject({

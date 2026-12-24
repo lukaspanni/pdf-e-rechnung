@@ -14,6 +14,7 @@ import type {
 import type { DocumentModel } from '@app/pdf-core'
 import type { PdfViewerController } from '@/lib/pdf-source'
 import { getPdfLoadingTask } from '@/lib/pdf'
+import { mapPdfTextPage } from '@/lib/pdf-text'
 import { findSourceBoxes, pdfBoxToOverlay } from '@/lib/pdf-source'
 import { Button } from '@/components/ui/button'
 
@@ -127,25 +128,13 @@ export const PdfViewer = forwardRef<PdfViewerController, PdfViewerProps>(
             const viewport = page.getViewport({ scale: 1.5 })
             const textContent = await page.getTextContent()
             if (isCancelled()) return
-            model.pages.push({
-              number: pageNumber,
-              textItems: textContent.items.flatMap((item, index) => {
-                if (!('str' in item)) return []
-                const transform = item.transform
-                return [
-                  {
-                    id: `${pageNumber}:${index}`,
-                    text: item.str,
-                    boundingBox: {
-                      x: transform[4],
-                      y: transform[5],
-                      width: item.width,
-                      height: item.height,
-                    },
-                  },
-                ]
+            const pageSize = page.getViewport({ scale: 1 })
+            model.pages.push(
+              mapPdfTextPage(pageNumber, textContent, {
+                width: pageSize.width,
+                height: pageSize.height,
               }),
-            })
+            )
 
             const pageElement = window.document.createElement('section')
             const canvas = window.document.createElement('canvas')
@@ -241,7 +230,7 @@ export const PdfViewer = forwardRef<PdfViewerController, PdfViewerProps>(
     }
 
     return (
-      <div className="relative flex min-h-full flex-col">
+      <div className="relative flex h-full min-h-0 flex-col">
         <div className="sticky top-0 z-10 flex h-10 shrink-0 items-center justify-between border-b border-stone-300 bg-stone-50 px-3">
           <div className="flex items-center gap-1">
             <Button
@@ -321,6 +310,9 @@ export const PdfViewer = forwardRef<PdfViewerController, PdfViewerProps>(
         <div
           ref={pagesRef}
           className="min-h-0 flex-1 space-y-4 overflow-auto p-4"
+          role="region"
+          aria-label="PDF-Seiten"
+          tabIndex={0}
           onScroll={(event) => {
             const pages = Array.from(
               event.currentTarget.querySelectorAll<HTMLElement>(
@@ -328,16 +320,19 @@ export const PdfViewer = forwardRef<PdfViewerController, PdfViewerProps>(
               ),
             )
             const top = event.currentTarget.getBoundingClientRect().top
-            const nearest = pages.reduce(
+            const bottom = top + event.currentTarget.clientHeight
+            const mostVisible = pages.reduce(
               (best, page, index) => {
-                const distance = Math.abs(
-                  page.getBoundingClientRect().top - top,
+                const bounds = page.getBoundingClientRect()
+                const visible = Math.max(
+                  0,
+                  Math.min(bounds.bottom, bottom) - Math.max(bounds.top, top),
                 )
-                return distance < best.distance ? { index, distance } : best
+                return visible > best.visible ? { index, visible } : best
               },
-              { index: 0, distance: Number.POSITIVE_INFINITY },
+              { index: 0, visible: 0 },
             )
-            setCurrentPage(nearest.index + 1)
+            if (mostVisible.visible > 0) setCurrentPage(mostVisible.index + 1)
           }}
         />
       </div>

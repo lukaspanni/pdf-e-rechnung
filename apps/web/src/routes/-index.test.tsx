@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -7,11 +8,19 @@ import {
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runInvoiceExtraction } from '@app/invoice-extraction'
+import { createInvoiceDraft } from '@app/invoice-core'
+import { mockInvoice } from '@app/invoice-core/mock-invoice'
+import { reviewedProfileDraft } from '../../../../packages/invoice-core/test/reviewed-profile-fixture'
 import { Home } from './index'
 import type { DocumentModel } from '@app/pdf-core'
 import type * as InvoiceExtraction from '@app/invoice-extraction'
+
+const viewerCallbacks = vi.hoisted(() => ({
+  loads: [] as Array<(document: DocumentModel) => void>,
+  errors: [] as Array<() => void>,
+}))
 
 vi.mock('@app/invoice-extraction', async (importOriginal) => {
   const actual = await importOriginal<typeof InvoiceExtraction>()
@@ -30,6 +39,8 @@ vi.mock('@/components/pdf-viewer', () => ({
     onDocumentLoaded?: (document: DocumentModel) => void
   }) => {
     useEffect(() => {
+      if (onDocumentLoaded) viewerCallbacks.loads.push(onDocumentLoaded)
+      if (onError) viewerCallbacks.errors.push(onError)
       onDocumentLoaded?.({
         pages: [
           {
@@ -38,7 +49,7 @@ vi.mock('@/components/pdf-viewer', () => ({
           },
         ],
       })
-    }, [onDocumentLoaded])
+    }, [onDocumentLoaded, onError])
     return (
       <>
         <p>PDF content</p>
@@ -61,9 +72,655 @@ vi.mock('@/components/ui/resizable', () => ({
 }))
 
 describe('Home', () => {
+  beforeEach(() => {
+    viewerCallbacks.loads.length = 0
+    viewerCallbacks.errors.length = 0
+    const values = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    })
+  })
+  afterEach(() => vi.unstubAllGlobals())
+  it('ignores callbacks from an earlier selection of the same File object', async () => {
+    const user = userEvent.setup()
+    render(<Home />)
+    const file = new File(['pdf'], 'synthetic.pdf', { type: 'application/pdf' })
+    const input = screen.getByLabelText('PDF-Datei')
+    await user.upload(input, file)
+    await screen.findByLabelText('Rechnungsnummer')
+    const oldLoad = viewerCallbacks.loads[0]!
+    const oldError = viewerCallbacks.errors[0]!
+    await user.upload(input, file)
+    await screen.findByLabelText('Rechnungsnummer')
+    expect(viewerCallbacks.loads.length).toBeGreaterThan(1)
+    const calls = vi.mocked(runInvoiceExtraction).mock.calls.length
+    act(() => {
+      oldError()
+      oldLoad({
+        pages: [{ number: 1, textItems: [{ id: 'old', text: 'STALE-1' }] }],
+      })
+    })
+    expect(
+      screen.queryByText('Diese PDF-Datei konnte nicht geöffnet werden.'),
+    ).not.toBeInTheDocument()
+    expect(vi.mocked(runInvoiceExtraction).mock.calls.length).toBe(calls)
+  })
+
+  it('reports an extraction result without a draft instead of leaving the editor loading', async () => {
+    const user = userEvent.setup()
+    const actual = await vi.importActual<typeof InvoiceExtraction>(
+      '@app/invoice-extraction',
+    )
+    const result = await actual.runInvoiceExtraction({ pages: [] })
+    const { draft: _draft, ...withoutDraft } = result
+    vi.mocked(runInvoiceExtraction).mockResolvedValueOnce(withoutDraft)
+    render(<Home />)
+    await user.upload(
+      screen.getByLabelText('PDF-Datei'),
+      new File(['pdf'], 'synthetic.pdf', { type: 'application/pdf' }),
+    )
+    expect(
+      await screen.findByText('Die Rechnung konnte nicht ausgewertet werden.'),
+    ).toBeInTheDocument()
+  })
+  it('saves an optional profile and offers seller and account together without PDF provenance', async () => {
+    const user = userEvent.setup()
+    render(<Home />)
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText(/unverschlüsselt/)).toBeInTheDocument()
+    fireEvent.change(within(dialog).getByLabelText('Name'), {
+      target: { value: 'Fiktiv GmbH' },
+    })
+    fireEvent.change(within(dialog).getByLabelText('IBAN'), {
+      target: { value: 'de89 3704 0044 0532 0130 00' },
+    })
+    fireEvent.change(within(dialog).getByLabelText('BIC'), {
+      target: { value: 'cobadeffxxx' },
+    })
+    await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+    await user.upload(
+      screen.getByLabelText('PDF-Datei'),
+      new File(['pdf'], 'synthetic.pdf', { type: 'application/pdf' }),
+    )
+    expect(await screen.findByDisplayValue('Fiktiv GmbH')).toBeInTheDocument()
+    expect(screen.getByLabelText('IBAN')).toHaveValue('DE89370400440532013000')
+    expect(screen.getByLabelText('BIC')).toHaveValue('COBADEFFXXX')
+    expect(screen.getAllByText('Aus Einstellungen – prüfen')).toHaveLength(3)
+    expect(
+      screen.getByRole('button', { name: 'ZUGFeRD herunterladen' }),
+    ).toBeDisabled()
+    expect(vi.mocked(runInvoiceExtraction).mock.calls.at(-1)?.[1]).toEqual({
+      invoiceNumberPatterns: [],
+    })
+    expect(localStorage.getItem('pdf-e-rechnung.settings.v2')).toContain(
+      'Fiktiv GmbH',
+    )
+  })
+
+  it('uses the latest profile when settings are saved during a pending extraction without starting another run', async () => {
+    const user = userEvent.setup()
+    const actual = await vi.importActual<typeof InvoiceExtraction>(
+      '@app/invoice-extraction',
+    )
+    const result = await actual.runInvoiceExtraction({ pages: [] })
+    let finish: ((value: typeof result) => void) | undefined
+    const before = vi.mocked(runInvoiceExtraction).mock.calls.length
+    vi.mocked(runInvoiceExtraction).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    render(<Home />)
+    await user.upload(
+      screen.getByLabelText('PDF-Datei'),
+      new File(['pdf'], 'synthetic.pdf', { type: 'application/pdf' }),
+    )
+    await waitFor(() => expect(finish).toBeDefined())
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    const dialog = screen.getByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText('Name'), {
+      target: { value: 'Neues Profil GmbH' },
+    })
+    fireEvent.change(within(dialog).getByLabelText('IBAN'), {
+      target: { value: 'DE89370400440532013000' },
+    })
+    await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+    await act(() => {
+      finish?.(result)
+    })
+    expect(
+      await screen.findByDisplayValue('Neues Profil GmbH'),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('IBAN')).toHaveValue('DE89370400440532013000')
+    expect(vi.mocked(runInvoiceExtraction).mock.calls.length - before).toBe(1)
+  })
+
+  it('keeps unsaved profile changes on cancel out of storage, and deletes only the saved profile', async () => {
+    const user = userEvent.setup()
+    localStorage.setItem(
+      'pdf-e-rechnung.settings.v1',
+      JSON.stringify({ invoiceNumberPatterns: ['INV-\\d+'] }),
+    )
+    render(<Home />)
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    let dialog = screen.getByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText('Name'), {
+      target: { value: 'Cancel GmbH' },
+    })
+    await user.click(within(dialog).getByRole('button', { name: 'Abbrechen' }))
+    expect(localStorage.getItem('pdf-e-rechnung.settings.v2')).toBeNull()
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('')
+    fireEvent.change(within(dialog).getByLabelText('Name'), {
+      target: { value: 'Fiktiv GmbH' },
+    })
+    fireEvent.change(within(dialog).getByLabelText('BIC'), {
+      target: { value: 'bad' },
+    })
+    expect(
+      within(dialog).getByRole('button', { name: 'Speichern' }),
+    ).toBeDisabled()
+    fireEvent.change(within(dialog).getByLabelText('BIC'), {
+      target: { value: '' },
+    })
+    await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    dialog = screen.getByRole('dialog')
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Profil leeren' }),
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+    expect(
+      JSON.parse(localStorage.getItem('pdf-e-rechnung.settings.v2')!),
+    ).toEqual({
+      version: 2,
+      invoiceNumberPatterns: ['INV-\\d+'],
+      sellerProfile: {},
+    })
+  })
+
+  it('surfaces a failed profile save while retaining the in-memory suggestions', async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal('localStorage', {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('Synthetic secret must not be shown')
+      },
+    })
+    render(<Home />)
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    const dialog = screen.getByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText('Name'), {
+      target: { value: 'Fiktiv GmbH' },
+    })
+    fireEvent.change(within(dialog).getByLabelText('IBAN'), {
+      target: { value: 'DE89370400440532013000' },
+    })
+    await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('nicht dauerhaft')
+    expect(screen.getByRole('alert')).not.toHaveTextContent('Synthetic secret')
+    await user.upload(
+      screen.getByLabelText('PDF-Datei'),
+      new File(['pdf'], 'synthetic.pdf', { type: 'application/pdf' }),
+    )
+    expect(await screen.findByDisplayValue('Fiktiv GmbH')).toBeInTheDocument()
+    expect(screen.getByLabelText('IBAN')).toHaveValue('DE89370400440532013000')
+  })
+
+  it('shows new competing PDF account evidence on retry and requires explicit resolution', async () => {
+    const user = userEvent.setup()
+    localStorage.setItem(
+      'pdf-e-rechnung.settings.v2',
+      JSON.stringify({
+        version: 2,
+        invoiceNumberPatterns: [],
+        sellerProfile: {
+          name: 'Fiktiv GmbH',
+          iban: 'DE89370400440532013000',
+          bic: 'COBADEFFXXX',
+        },
+      }),
+    )
+    const actual = await vi.importActual<typeof InvoiceExtraction>(
+      '@app/invoice-extraction',
+    )
+    const result = await actual.runInvoiceExtraction({ pages: [] })
+    const first = createInvoiceDraft()
+    const second = createInvoiceDraft()
+    second.payment.iban = {
+      value: 'DE00123456789012345678',
+      status: 'uncertain',
+      source: {
+        page: 1,
+        sourceText: 'IBAN synthetic',
+        sourceItemIds: ['account'],
+      },
+    }
+    vi.mocked(runInvoiceExtraction)
+      .mockResolvedValueOnce({ ...result, draft: first })
+      .mockResolvedValueOnce({ ...result, draft: second })
+    const { container } = render(<Home />)
+    await user.upload(
+      screen.getByLabelText('PDF-Datei'),
+      new File(['pdf'], 'synthetic.pdf', { type: 'application/pdf' }),
+    )
+    await screen.findByDisplayValue('Fiktiv GmbH')
+    await user.click(container.querySelector('#invoice-seller-name-confirm')!)
+    await user.click(container.querySelector('#invoice-payment-iban-confirm')!)
+    await user.click(container.querySelector('#invoice-payment-bic-confirm')!)
+    await user.click(
+      screen.getByRole('button', { name: 'Erkennung erneut ausführen' }),
+    )
+    expect(
+      await screen.findByText(/Neue PDF-Angabe: DE00123456789012345678/),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('IBAN')).toHaveValue('DE89370400440532013000')
+    expect(screen.getByLabelText('BIC')).toHaveValue('COBADEFFXXX')
+    expect(
+      screen.getByRole('button', { name: 'ZUGFeRD herunterladen' }),
+    ).toBeDisabled()
+    expect(
+      screen.queryByRole('button', {
+        name: 'Diesen Rechnungssteller dem Profil zuordnen',
+      }),
+    ).not.toBeInTheDocument()
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Aktuellen Wert trotz PDF bestätigen: IBAN',
+      }),
+    )
+    expect(screen.queryByText(/Neue PDF-Angabe:/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText('IBAN')).toHaveValue('DE89370400440532013000')
+    expect(screen.getByLabelText('BIC')).toHaveValue('COBADEFFXXX')
+    expect(
+      screen.queryByRole('button', {
+        name: 'Kontodaten als zusammengehörig manuell bestätigen',
+      }),
+    ).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('IBAN'), {
+      target: { value: 'DE00123456789012345678' },
+    })
+    expect(screen.getByLabelText('BIC')).toHaveValue('COBADEFFXXX')
+    expect(
+      screen.getByText(
+        /Die BIC aus den Einstellungen gehört zu einer anderen IBAN/,
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /Die BIC aus den Einstellungen gehört nicht zur aktuellen IBAN/,
+      ),
+    ).toHaveTextContent('BIC ändern oder entfernen')
+    expect(
+      screen.queryByRole('button', {
+        name: 'Kontodaten als zusammengehörig manuell bestätigen',
+      }),
+    ).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('BIC'), {
+      target: { value: 'ABCDEFGH' },
+    })
+    expect(screen.getByLabelText('IBAN')).toHaveValue('DE00123456789012345678')
+    expect(screen.getByLabelText('BIC')).toHaveValue('ABCDEFGH')
+    expect(
+      screen.queryByText(
+        /Die BIC aus den Einstellungen gehört zu einer anderen IBAN/,
+      ),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(
+        /Die BIC aus den Einstellungen gehört nicht zur aktuellen IBAN/,
+      ),
+    ).not.toBeInTheDocument()
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Kontodaten als zusammengehörig manuell bestätigen',
+      }),
+    )
+    expect(
+      screen.queryByRole('button', {
+        name: 'Kontodaten als zusammengehörig manuell bestätigen',
+      }),
+    ).not.toBeInTheDocument()
+    expect(screen.getByLabelText('IBAN')).toHaveValue('DE00123456789012345678')
+    expect(screen.getByLabelText('BIC')).toHaveValue('ABCDEFGH')
+  })
+
+  it('keeps conflicting PDF account details while suggesting missing seller fields', async () => {
+    const user = userEvent.setup()
+    localStorage.setItem(
+      'pdf-e-rechnung.settings.v2',
+      JSON.stringify({
+        version: 2,
+        invoiceNumberPatterns: [],
+        sellerProfile: {
+          name: 'Fiktiv GmbH',
+          street: 'Musterweg 1',
+          iban: 'DE89370400440532013000',
+          bic: 'COBADEFFXXX',
+        },
+      }),
+    )
+    const actual = await vi.importActual<typeof InvoiceExtraction>(
+      '@app/invoice-extraction',
+    )
+    const result = await actual.runInvoiceExtraction({ pages: [] })
+    const draft = createInvoiceDraft()
+    draft.seller.name = { value: 'Fiktiv GmbH', status: 'extracted' }
+    draft.payment.iban = {
+      value: 'DE00123456789012345678',
+      status: 'extracted',
+      source: {
+        page: 1,
+        sourceText: 'Synthetic IBAN',
+        sourceItemIds: ['iban'],
+      },
+    }
+    draft.payment.bic = {
+      value: 'ABCDEFGH',
+      status: 'uncertain',
+      source: { page: 1, sourceText: 'Synthetic BIC', sourceItemIds: ['bic'] },
+    }
+    vi.mocked(runInvoiceExtraction).mockResolvedValueOnce({ ...result, draft })
+    const { container } = render(<Home />)
+    await user.upload(
+      screen.getByLabelText('PDF-Datei'),
+      new File(['pdf'], 'synthetic.pdf', { type: 'application/pdf' }),
+    )
+    await screen.findByDisplayValue('Fiktiv GmbH')
+    expect(container.querySelector('#invoice-seller-street')).toHaveValue(
+      'Musterweg 1',
+    )
+    expect(screen.getByLabelText('IBAN')).toHaveValue('DE00123456789012345678')
+    expect(screen.getByLabelText('BIC')).toHaveValue('ABCDEFGH')
+    expect(
+      screen.getByText(
+        'IBAN: DE00123456789012345678 (Einstellungen: DE89370400440532013000)',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('BIC: ABCDEFGH (Einstellungen: COBADEFFXXX)'),
+    ).toBeInTheDocument()
+    for (const path of [
+      'seller-name',
+      'seller-street',
+      'payment-iban',
+      'payment-bic',
+    ]) {
+      await user.click(container.querySelector(`#invoice-${path}-confirm`)!)
+    }
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Rechnungssteller manuell übernehmen',
+      }),
+    )
+    expect(screen.getByLabelText('IBAN')).toHaveValue('DE00123456789012345678')
+    expect(screen.getByLabelText('BIC')).toHaveValue('ABCDEFGH')
+    expect(
+      screen.queryByRole('button', {
+        name: 'Rechnungssteller manuell übernehmen',
+      }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('reviews a partial PDF match and profile suggestions individually before generation', async () => {
+    const user = userEvent.setup()
+    localStorage.setItem(
+      'pdf-e-rechnung.settings.v2',
+      JSON.stringify({
+        version: 2,
+        invoiceNumberPatterns: [],
+        sellerProfile: {
+          ...mockInvoice.seller,
+          iban: mockInvoice.payment.iban,
+          bic: mockInvoice.payment.bic,
+        },
+      }),
+    )
+    const actual = await vi.importActual<typeof InvoiceExtraction>(
+      '@app/invoice-extraction',
+    )
+    const result = await actual.runInvoiceExtraction({ pages: [] })
+    const draft = reviewedProfileDraft()
+    const blank = createInvoiceDraft()
+    draft.seller = blank.seller
+    draft.payment = blank.payment
+    draft.seller.name = {
+      value: mockInvoice.seller.name,
+      status: 'extracted',
+      source: {
+        page: 1,
+        sourceText: mockInvoice.seller.name,
+        sourceItemIds: ['seller-name'],
+      },
+    }
+    delete draft.profileAssociation
+    delete draft.profileSuggestionRevision
+    vi.mocked(runInvoiceExtraction).mockResolvedValueOnce({ ...result, draft })
+    const generator = { generate: vi.fn() }
+    const { container } = render(<Home generator={generator} />)
+    await user.upload(
+      screen.getByLabelText('PDF-Datei'),
+      new File(['pdf'], 'synthetic.pdf', { type: 'application/pdf' }),
+    )
+    await screen.findByDisplayValue(mockInvoice.seller.name)
+    expect(container.querySelector('#invoice-seller-street')).toHaveValue(
+      mockInvoice.seller.street,
+    )
+    expect(screen.getByLabelText('IBAN')).toHaveValue(mockInvoice.payment.iban)
+    expect(
+      screen.getByRole('button', { name: /Details zu Name:.*Seite 1/ }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', {
+        name: 'Diesen Rechnungssteller dem Profil zuordnen',
+      }),
+    ).not.toBeInTheDocument()
+    const download = screen.getByRole('button', {
+      name: 'ZUGFeRD herunterladen',
+    })
+    expect(download).toBeDisabled()
+    for (const path of [
+      'seller-name',
+      'seller-street',
+      'seller-postalCode',
+      'seller-city',
+      'seller-countryCode',
+      'seller-vatId',
+      'payment-iban',
+      'payment-bic',
+    ]) {
+      await user.click(container.querySelector(`#invoice-${path}-confirm`)!)
+    }
+    fireEvent.change(screen.getByLabelText('Unbedingter Zahlbetrag laut PDF'), {
+      target: { value: '357,00' },
+    })
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Brutto, Währung, Zahlbetrag und Zahlungsdaten mit aktueller PDF verglichen',
+      }),
+    )
+    expect(download).toBeEnabled()
+    fireEvent.change(container.querySelector('#invoice-seller-name')!, {
+      target: { value: 'Andere GmbH' },
+    })
+    expect(download).toBeDisabled()
+    await user.click(download)
+    expect(generator.generate).not.toHaveBeenCalled()
+  })
+
+  it('ignores an older successful run after regex settings start a newer run', async () => {
+    const user = userEvent.setup()
+    const actual = await vi.importActual<typeof InvoiceExtraction>(
+      '@app/invoice-extraction',
+    )
+    const result = await actual.runInvoiceExtraction({ pages: [] })
+    const initial = createInvoiceDraft()
+    initial.number = { value: 'INV-INITIAL', status: 'extracted' }
+    const newest = createInvoiceDraft()
+    newest.number = { value: 'INV-NEWEST', status: 'extracted' }
+    const stale = createInvoiceDraft()
+    stale.number = { value: 'INV-STALE', status: 'extracted' }
+    let finish: ((value: typeof result) => void) | undefined
+    vi.mocked(runInvoiceExtraction)
+      .mockResolvedValueOnce({ ...result, draft: initial })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve
+          }),
+      )
+      .mockResolvedValueOnce({ ...result, draft: newest })
+    render(<Home />)
+    await user.upload(
+      screen.getByLabelText('PDF-Datei'),
+      new File(['pdf'], 'synthetic.pdf', { type: 'application/pdf' }),
+    )
+    await screen.findByDisplayValue('INV-INITIAL')
+    await user.click(
+      screen.getByRole('button', { name: 'Erkennung erneut ausführen' }),
+    )
+    await waitFor(() => expect(finish).toBeDefined())
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    const dialog = screen.getByRole('dialog')
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Muster hinzufügen' }),
+    )
+    fireEvent.change(within(dialog).getByLabelText('Regex-Muster 1'), {
+      target: { value: 'INV-\\d+' },
+    })
+    await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
+    await screen.findByDisplayValue('INV-NEWEST')
+    await act(() => {
+      finish?.({ ...result, draft: stale })
+    })
+    expect(screen.getByLabelText('Rechnungsnummer')).toHaveValue('INV-NEWEST')
+  })
+  it('ignores a stale extraction error after replacing the file', async () => {
+    const user = userEvent.setup()
+    const actual = await vi.importActual<typeof InvoiceExtraction>(
+      '@app/invoice-extraction',
+    )
+    const result = await actual.runInvoiceExtraction({ pages: [] })
+    const newDraft = createInvoiceDraft()
+    newDraft.number = { value: 'INV-NEW', status: 'extracted' }
+    let rejectOld: ((error: Error) => void) | undefined
+    vi.mocked(runInvoiceExtraction)
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectOld = reject
+          }),
+      )
+      .mockResolvedValueOnce({ ...result, draft: newDraft })
+    render(<Home />)
+    await user.upload(
+      screen.getByLabelText('PDF-Datei'),
+      new File(['old'], 'old.pdf', { type: 'application/pdf' }),
+    )
+    await waitFor(() => expect(rejectOld).toBeDefined())
+    await user.upload(
+      screen.getByLabelText('PDF-Datei'),
+      new File(['new'], 'new.pdf', { type: 'application/pdf' }),
+    )
+    await screen.findByDisplayValue('INV-NEW')
+    await act(() => {
+      rejectOld?.(new Error('stale failure'))
+    })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Rechnungsnummer')).toHaveValue('INV-NEW')
+  })
+
+  it('preserves edits and line changes made while retry extraction is pending', async () => {
+    const user = userEvent.setup()
+    const actual = await vi.importActual<typeof InvoiceExtraction>(
+      '@app/invoice-extraction',
+    )
+    const initial = await actual.runInvoiceExtraction({ pages: [] })
+    const draft = createInvoiceDraft()
+    draft.number = { value: 'INV-1', status: 'extracted' }
+    draft.documentIdentity = 'synthetic-document'
+    const line = {
+      description: {
+        value: 'Synthetic line',
+        status: 'extracted' as const,
+        source: {
+          page: 1,
+          sourceText: 'Synthetic line',
+          sourceItemIds: ['1:1'],
+        },
+      },
+      quantity: { value: 1, status: 'extracted' as const },
+      unitCode: { value: 'C62', status: 'missing' as const },
+      unitPriceMinor: { value: 100, status: 'extracted' as const },
+      netAmountMinor: { value: 100, status: 'extracted' as const },
+      vatRateBasisPoints: { value: 1900, status: 'extracted' as const },
+    }
+    draft.lines = [line]
+    let finish: ((result: typeof initial) => void) | undefined
+    vi.mocked(runInvoiceExtraction)
+      .mockResolvedValueOnce({ ...initial, draft })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve
+          }),
+      )
+    render(<Home />)
+    await user.upload(
+      screen.getByLabelText('PDF-Datei'),
+      new File(['pdf'], 'synthetic.pdf', { type: 'application/pdf' }),
+    )
+    await screen.findByDisplayValue('INV-1')
+    await user.click(
+      screen.getByRole('button', { name: 'Erkennung erneut ausführen' }),
+    )
+    await waitFor(() => expect(finish).toBeDefined())
+    fireEvent.change(screen.getByLabelText('Rechnungsnummer'), {
+      target: { value: '' },
+    })
+    await user.click(screen.getByRole('button', { name: 'Entfernen' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Position hinzufügen' }),
+    )
+    fireEvent.change(screen.getByLabelText('Bezeichnung 1'), {
+      target: { value: 'Manual line' },
+    })
+    finish?.({ ...initial, draft })
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Erkennung erneut ausführen' }),
+      ).toBeEnabled(),
+    )
+    expect(screen.getByLabelText('Rechnungsnummer')).toHaveValue('')
+    expect(screen.getByLabelText('Bezeichnung 1')).toHaveValue('Manual line')
+    expect(vi.mocked(runInvoiceExtraction).mock.calls.at(-1)?.[1]).toEqual({
+      invoiceNumberPatterns: [],
+    })
+  })
+
   it('saves custom invoice number matching patterns and uses them for extraction', async () => {
     const user = userEvent.setup()
-    const storageKey = 'pdf-e-rechnung.settings.v1'
+    const storageKey = 'pdf-e-rechnung.settings.v2'
     const values = new Map<string, string>()
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => values.get(key) ?? null,

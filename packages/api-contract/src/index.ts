@@ -28,6 +28,7 @@ export type EInvoiceErrorCode =
   | 'INVALID_INVOICE'
   | 'GENERATION_FAILED'
   | 'VALIDATION_FAILED'
+  | 'PDFA_VALIDATION_UNAVAILABLE'
 
 export type EInvoiceError = {
   code: EInvoiceErrorCode
