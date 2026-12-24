@@ -124,12 +124,12 @@ pnpm desktop:build # release bundle
 
 Press F12 in the desktop app to open WebView DevTools.
 
-The Windows installer workflow is started manually with a release version and
-an `include_pdfa` choice. It sets the Tauri version from that input, builds and
-tests the installer, then creates the `v<version>` tag and GitHub release.
-Prerelease versions publish as GitHub prereleases; a public prerelease is not
-private. Code signing is not configured, so Windows may warn about the unsigned
-installer.
+The desktop release workflow is started manually with a release version and
+an `include_pdfa` choice. It builds a Windows NSIS installer and a macOS ARM64
+DMG, sets the Tauri version from the input, then creates the `v<version>` tag
+and GitHub release. Prerelease versions publish as GitHub prereleases; a public
+prerelease is not private. Code signing and notarization are not configured,
+so Windows and macOS may warn about or block the unsigned downloads.
 
 ## Azure infrastructure with Terraform / OpenTofu
 

@@ -1,4 +1,4 @@
-name: Windows installer
+name: Desktop releases
 
 on:
   workflow_dispatch:
@@ -15,7 +15,19 @@ on:
 
 jobs:
   build:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            bundle: nsis
+            artifact: windows-installer
+            path: apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+          - os: macos-15
+            bundle: dmg
+            artifact: macos-dmg
+            path: apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg
+    runs-on: ${{ matrix.os }}
     permissions:
       contents: read
     env:
@@ -35,19 +47,23 @@ jobs:
           java-version: '21'
       - uses: dtolnay/rust-toolchain@stable
       - name: Set release version
-        shell: pwsh
+        shell: bash
         run: |
-          if ($env:RELEASE_VERSION -notmatch '^\d+\.\d+\.\d+([-.][0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$') { throw "Invalid release version" }
-          $configPath = 'apps/desktop/src-tauri/tauri.conf.json'
-          $config = Get-Content $configPath -Raw | ConvertFrom-Json
-          $config.version = $env:RELEASE_VERSION
-          $config | ConvertTo-Json -Depth 100 | Set-Content $configPath
+          node --input-type=module -e '
+            import { readFileSync, writeFileSync } from "node:fs";
+            const version = process.env.RELEASE_VERSION;
+            if (!/^\d+\.\d+\.\d+([-.][0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/.test(version)) throw new Error("Invalid release version");
+            const path = "apps/desktop/src-tauri/tauri.conf.json";
+            const config = JSON.parse(readFileSync(path, "utf8"));
+            config.version = version;
+            writeFileSync(path, JSON.stringify(config, null, 2) + "\n");
+          '
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
-      - name: Build NSIS installer
-        run: pnpm --filter @app/desktop tauri build --bundles nsis
-      - name: Test desktop and bundled PDF/A validator
-        if: inputs.include_pdfa
+      - name: Build installer
+        run: pnpm --filter @app/desktop tauri build --bundles ${{ matrix.bundle }}
+      - name: Test desktop and bundled PDF/A validator (Windows)
+        if: inputs.include_pdfa && runner.os == 'Windows'
         shell: pwsh
         run: |
           $base = Join-Path $env:GITHUB_WORKSPACE 'apps/desktop/src-tauri/target/release'
@@ -61,8 +77,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Test desktop without PDF/A runtime
-        if: ${{ !inputs.include_pdfa }}
+      - name: Test desktop and bundled PDF/A validator (macOS)
+        if: inputs.include_pdfa && runner.os == 'macOS'
+        shell: bash
+        run: |
+          base="$GITHUB_WORKSPACE/apps/desktop/src-tauri/target/release"
+          export EINVOICE_VERAPDF_JAR="$base/pdfa/verapdf/bin/cli-1.30.4.jar"
+          export EINVOICE_JAVA_EXECUTABLE="$base/pdfa/runtime/bin/java"
+          export DESKTOP_TEST_EXECUTABLE="$base/einvoice-api"
+          export DESKTOP_TEST_RESOURCE_DIR="$base"
+          pnpm exec vitest run apps/api-azure/test/pdfa-integration.test.ts --environment node
+          pnpm exec vitest run apps/api-azure/test/desktop-ipc.test.ts --environment node
+          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
+      - name: Test desktop without PDF/A runtime (Windows)
+        if: ${{ !inputs.include_pdfa && runner.os == 'Windows' }}
         shell: pwsh
         run: |
           $base = Join-Path $env:GITHUB_WORKSPACE 'apps/desktop/src-tauri/target/release'
@@ -75,10 +103,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test desktop without PDF/A runtime (macOS)
+        if: ${{ !inputs.include_pdfa && runner.os == 'macOS' }}
+        shell: bash
+        run: |
+          base="$GITHUB_WORKSPACE/apps/desktop/src-tauri/target/release"
+          test ! -e "$base/pdfa/runtime/bin/java"
+          test ! -e "$base/pdfa/verapdf/bin/cli-1.30.4.jar"
+          export EINVOICE_PDFA_ENABLED=false
+          export DESKTOP_TEST_EXECUTABLE="$base/einvoice-api"
+          export DESKTOP_TEST_RESOURCE_DIR="$base"
+          pnpm exec vitest run apps/api-azure/test/desktop-ipc.test.ts --environment node
+          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-nsis-installer
-          path: apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.path }}
           if-no-files-found: error
 
   publish:
@@ -89,8 +129,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: windows-nsis-installer
-          path: installer
+          name: windows-installer
+          path: windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-dmg
+          path: macos
       - name: Publish GitHub release and tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -101,4 +145,4 @@ jobs:
           args=(--target "$GITHUB_SHA" --title "$tag" --generate-notes)
           version_without_build=${RELEASE_VERSION%%+*}
           if [[ "$version_without_build" == *-* ]]; then args+=(--prerelease); fi
-          gh release create "$tag" installer/*-setup.exe "${args[@]}"
+          gh release create "$tag" windows/*-setup.exe macos/*.dmg "${args[@]}"
