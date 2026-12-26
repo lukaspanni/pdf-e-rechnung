@@ -16,11 +16,13 @@ export type SemanticExtractionResponse = SemanticExtractionResult
 export type GenerateEInvoiceRequest = {
   invoice: VerifiedInvoice
   pdf: Uint8Array
+  skipPdfaValidation?: boolean | undefined
 }
 
 export type GenerateEInvoiceResult = {
   pdf: Uint8Array
   profile: 'EN16931'
+  pdfaValidation: 'passed' | 'skipped' | 'disabled'
 }
 
 export type EInvoiceErrorCode =
@@ -50,6 +52,7 @@ const verifiedInvoiceSchema = z.unknown().transform((value, context) => {
 
 export const generateEInvoiceRequestSchema = z.object({
   invoice: verifiedInvoiceSchema,
+  skipPdfaValidation: z.boolean().optional(),
   pdf: z
     .instanceof(Uint8Array)
     .refine((pdf) => pdf.byteLength > 0, { message: 'PDF must not be empty' })

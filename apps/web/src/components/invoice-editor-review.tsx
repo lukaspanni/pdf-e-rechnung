@@ -32,6 +32,7 @@ export function InvoiceReview({
   canGenerate,
   generating,
   onGenerate,
+  onGenerateWithoutPdfa,
 }: {
   draft: InvoiceDraft
   reviewQueue: Array<ReviewIssue>
@@ -41,6 +42,7 @@ export function InvoiceReview({
   canGenerate: boolean
   generating: boolean
   onGenerate?: (() => void) | undefined
+  onGenerateWithoutPdfa?: (() => void) | undefined
 }) {
   const reviewTarget = (path: string) => {
     if (path === 'global') return 'Allgemeine Prüfung'
@@ -179,7 +181,18 @@ export function InvoiceReview({
                   : 'Export derzeit nicht möglich'}
             </span>
           </div>
-          <div className="mt-2 flex justify-end border-t border-stone-200 pt-2">
+          <div className="mt-2 flex flex-wrap justify-end gap-2 border-t border-stone-200 pt-2">
+            {onGenerateWithoutPdfa && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!canGenerate || generating}
+                onClick={onGenerateWithoutPdfa}
+              >
+                Ohne PDF/A-Prüfung …
+              </Button>
+            )}
             <Button
               id="invoice-generate-zugferd"
               name="invoice-generate-zugferd"
