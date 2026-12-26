@@ -8,6 +8,7 @@ import type { InvoiceDraft, SellerProfile } from '@app/invoice-core'
 import type {
   ApplyInvoiceUpdate,
   BindInvoiceField,
+  GetBulkConfirmationControl,
   UpdateInvoiceField,
 } from './invoice-editor-types'
 import { Button } from '@/components/ui/button'
@@ -18,12 +19,14 @@ export function InvoiceParties({
   bind,
   update,
   applyUpdate,
+  getBulkConfirmationControl,
 }: {
   draft: InvoiceDraft
   sellerProfile: SellerProfile
   bind: BindInvoiceField
   update: UpdateInvoiceField
   applyUpdate: ApplyInvoiceUpdate
+  getBulkConfirmationControl: GetBulkConfirmationControl
 }) {
   const profileFields = [
     ['Name', draft.seller.name, sellerProfile.name],
@@ -59,7 +62,11 @@ export function InvoiceParties({
   )
   return (
     <>
-      <Section title="Rechnungssteller" columns={1}>
+      <Section
+        title="Rechnungssteller"
+        columns={1}
+        bulkConfirm={getBulkConfirmationControl('seller')}
+      >
         {(Object.values(sellerProfile).some(Boolean) ||
           unpairedProfileBic ||
           Object.values(draft.seller).some(
@@ -153,7 +160,11 @@ export function InvoiceParties({
           inline
         />
       </Section>
-      <Section title="Rechnungsempfänger" columns={1}>
+      <Section
+        title="Rechnungsempfänger"
+        columns={1}
+        bulkConfirm={getBulkConfirmationControl('buyer')}
+      >
         <Field
           label="Name"
           {...bind('buyer.name', draft.buyer.name)}

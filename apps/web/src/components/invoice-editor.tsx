@@ -4,7 +4,6 @@ import {
   editDraftField,
   invalidateDerivedDueDate,
   invalidateExportReviews,
-  matchOccurrence,
   parsePaymentConditions,
   paymentAnchorIssue,
   refreshPaymentConditions,
@@ -13,8 +12,9 @@ import {
   validateInvoiceDraft,
 } from '@app/invoice-core'
 import { Field, Section } from './invoice-editor-field'
+import { useInvoiceBulkConfirmation } from './invoice-editor-bulk-confirm-state'
 import { money } from './invoice-editor-numbers'
-import { draftFieldLocation } from './invoice-editor-path'
+import { draftFieldLocation, remapInvoiceLinePath } from './invoice-editor-path'
 import { InvoiceReview, reviewFieldFingerprint } from './invoice-editor-review'
 import { InvoiceParties } from './invoice-editor-parties'
 import { InvoiceLines } from './invoice-editor-lines'
@@ -23,6 +23,7 @@ import { InvoicePayment } from './invoice-editor-payment'
 import type { CompletedReview } from './invoice-editor-review'
 import type { PdfViewerController } from '@/lib/pdf-source'
 import type { DraftField, InvoiceDraft, SellerProfile } from '@app/invoice-core'
+import { Button } from '@/components/ui/button'
 import { buildReviewQueue } from '@/lib/review'
 
 type Props = {
@@ -34,24 +35,12 @@ type Props = {
   canGenerate?: boolean
   generating?: boolean
   onGenerate?: () => void
-}
-
-function remapLinePath(
-  path: string,
-  previous: InvoiceDraft['lines'],
-  next: InvoiceDraft['lines'],
-): string | null {
-  const match = /^lines\.(\d+)\.(.+)$/.exec(path)
-  if (!match) return path
-  const old = previous[Number(match[1])]
-  if (!old) return null
-  const index = old.manualId
-    ? next.findIndex((line) => line.manualId === old.manualId)
-    : matchOccurrence({ line: old, candidates: next, peers: previous })
-  return index === undefined || index < 0 ? null : `lines.${index}.${match[2]}`
+  onGenerateWithoutPdfa?: () => void
 }
 
 const text = (value: string) => value
+const emptyDate = (value: string | undefined) =>
+  value === undefined || value === ''
 
 export function InvoiceEditor({
   draft,
@@ -62,6 +51,7 @@ export function InvoiceEditor({
   canGenerate = false,
   generating = false,
   onGenerate,
+  onGenerateWithoutPdfa,
 }: Props) {
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
   const [completedReviews, setCompletedReviews] = useState<
@@ -73,12 +63,12 @@ export function InvoiceEditor({
     previousLines.current = draft.lines
     if (previous === draft.lines) return
     setSelectedPath((path) =>
-      path ? remapLinePath(path, previous, draft.lines) : null,
+      path ? remapInvoiceLinePath(path, previous, draft.lines) : null,
     )
     setCompletedReviews((completed) => {
       const next = new Map<string, CompletedReview>()
       for (const issue of completed.values()) {
-        const path = remapLinePath(issue.path, previous, draft.lines)
+        const path = remapInvoiceLinePath(issue.path, previous, draft.lines)
         if (path) next.set(path, { ...issue, path })
       }
       return next
@@ -176,6 +166,16 @@ export function InvoiceEditor({
         : next
     })
   }
+  const copyInvoiceDate = (target: 'deliveryDate' | 'dueDate') =>
+    applyUpdate((current) => {
+      if (!emptyDate(current[target].value)) return current
+      const issueDate = reviewedInvoiceDate(current.issueDate)
+      if (!issueDate) return current
+      const next = structuredClone(current)
+      next[target] = editDraftField(next[target], issueDate)
+      if (target === 'dueDate') delete next.payment.derivedDueDate
+      return next
+    })
   const completeReview = (path: string) => {
     const clause =
       path === 'payment.conditions.discount'
@@ -232,6 +232,13 @@ export function InvoiceEditor({
   }
   const issues = validateInvoiceDraft(draft)
   const reviewQueue = buildReviewQueue(draft)
+  const getBulkConfirmationControl = useInvoiceBulkConfirmation({
+    draft,
+    reviewQueue,
+    validationIssues: issues,
+    applyUpdate,
+    setCompletedReviews,
+  })
   const reviewItems = [
     ...reviewQueue,
     ...[...completedReviews.values()].filter(
@@ -285,9 +292,13 @@ export function InvoiceEditor({
           canGenerate,
           generating,
           onGenerate,
+          onGenerateWithoutPdfa,
         }}
       />
-      <Section title="Allgemein">
+      <Section
+        title="Allgemein"
+        bulkConfirm={getBulkConfirmationControl('general')}
+      >
         <Field
           label="Rechnungsnummer"
           {...bind('number', draft.number)}
@@ -298,16 +309,48 @@ export function InvoiceEditor({
           {...bind('issueDate', draft.issueDate)}
           onChange={(v) => update('issueDate', v)}
         />
-        <Field
-          label="Liefer-/Leistungsdatum"
-          {...bind('deliveryDate', draft.deliveryDate)}
-          onChange={(v) => update('deliveryDate', v)}
-        />
-        <Field
-          label="Fällig am"
-          {...bind('dueDate', draft.dueDate)}
-          onChange={(v) => update('dueDate', v)}
-        />
+        <div className="grid gap-2">
+          <Field
+            label="Liefer-/Leistungsdatum"
+            {...bind('deliveryDate', draft.deliveryDate)}
+            onChange={(v) => update('deliveryDate', v)}
+          />
+          {reviewedInvoiceDate(draft.issueDate) &&
+            emptyDate(draft.deliveryDate.value) && (
+              <Button
+                id="invoice-deliveryDate-copy-issue-date"
+                name="invoice-deliveryDate-copy-issue-date"
+                type="button"
+                size="sm"
+                variant="outline"
+                className="justify-self-start whitespace-normal text-left"
+                onClick={() => copyInvoiceDate('deliveryDate')}
+              >
+                Rechnungsdatum als Leistungsdatum übernehmen
+              </Button>
+            )}
+        </div>
+        <div className="grid gap-2">
+          <Field
+            label="Fällig am"
+            {...bind('dueDate', draft.dueDate)}
+            onChange={(v) => update('dueDate', v)}
+          />
+          {reviewedInvoiceDate(draft.issueDate) &&
+            emptyDate(draft.dueDate.value) && (
+              <Button
+                id="invoice-dueDate-copy-issue-date"
+                name="invoice-dueDate-copy-issue-date"
+                type="button"
+                size="sm"
+                variant="outline"
+                className="justify-self-start whitespace-normal text-left"
+                onClick={() => copyInvoiceDate('dueDate')}
+              >
+                Rechnungsdatum als Fälligkeit übernehmen
+              </Button>
+            )}
+        </div>
         <Field
           label="Währung"
           {...bind('currency', draft.currency)}
@@ -315,13 +358,34 @@ export function InvoiceEditor({
         />
       </Section>
       <InvoiceParties
-        {...{ draft, sellerProfile, bind, update, applyUpdate }}
+        {...{
+          draft,
+          sellerProfile,
+          bind,
+          update,
+          applyUpdate,
+          getBulkConfirmationControl,
+        }}
       />
       <InvoiceLines
-        {...{ draft, bind, update, applyUpdate, viewerController }}
+        {...{
+          draft,
+          bind,
+          update,
+          applyUpdate,
+          viewerController,
+          getBulkConfirmationControl,
+        }}
       />
       <InvoiceTotals
-        {...{ draft, bind, update, applyUpdate, chooseAlternative }}
+        {...{
+          draft,
+          bind,
+          update,
+          applyUpdate,
+          chooseAlternative,
+          getBulkConfirmationControl,
+        }}
       />
       <InvoicePayment
         {...{
@@ -334,6 +398,7 @@ export function InvoiceEditor({
           selectField,
           completeReview,
           issueMessages,
+          getBulkConfirmationControl,
         }}
       />
     </aside>

@@ -1,5 +1,8 @@
 import type { VerifiedInvoice } from '@app/invoice-core'
-import type { EInvoiceGenerator } from './einvoice-generator'
+import type {
+  EInvoiceGenerator,
+  PdfaValidationStatus,
+} from './einvoice-generator'
 
 export class EInvoiceGenerationError extends Error {
   constructor(
@@ -9,6 +12,22 @@ export class EInvoiceGenerationError extends Error {
     super(message)
     this.name = 'EInvoiceGenerationError'
   }
+}
+
+export function parsePdfaValidationStatus(
+  value: unknown,
+  skipRequested: boolean,
+): PdfaValidationStatus {
+  if (
+    value === 'passed' ||
+    value === 'disabled' ||
+    (value === 'skipped' && skipRequested)
+  )
+    return value
+  throw new EInvoiceGenerationError(
+    'Der PDF/A-Prüfstatus konnte nicht zuverlässig ermittelt werden. Die Datei wurde nicht heruntergeladen. Bitte Dienst und App aktualisieren.',
+    'PDFA_STATUS_UNAVAILABLE',
+  )
 }
 
 export async function throwGenerationError(response: Response): Promise<never> {
@@ -44,7 +63,7 @@ export function createHttpEInvoiceGenerator(
   fetcher: typeof fetch = fetch,
 ): EInvoiceGenerator {
   return {
-    async generate(pdf: Uint8Array, invoice: VerifiedInvoice) {
+    async generate(pdf: Uint8Array, invoice: VerifiedInvoice, options) {
       const form = new FormData()
       form.append(
         'pdf',
@@ -52,12 +71,21 @@ export function createHttpEInvoiceGenerator(
         'invoice.pdf',
       )
       form.append('invoice', JSON.stringify(invoice))
+      if (options?.skipPdfaValidation === true)
+        form.append('skipPdfaValidation', 'true')
       const endpoint = `${baseUrl.replace(/\/$/, '')}/api/einvoices/generate`
       const response = await fetcher(endpoint, { method: 'POST', body: form })
       if (!response.ok) {
         await throwGenerationError(response)
       }
-      return new Uint8Array(await response.arrayBuffer())
+      const pdfaValidation = parsePdfaValidationStatus(
+        response.headers.get('x-pdfa-validation'),
+        options?.skipPdfaValidation === true,
+      )
+      return {
+        pdf: new Uint8Array(await response.arrayBuffer()),
+        pdfaValidation,
+      }
     },
   }
 }

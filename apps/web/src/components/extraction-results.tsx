@@ -1,5 +1,19 @@
 import type { InvoiceExtractionCandidates } from '@app/invoice-extraction'
 
+function formatAmountWithoutCurrency(minor: number): string {
+  if (!Number.isSafeInteger(minor))
+    return new Intl.NumberFormat('de-DE', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(minor / 100)
+
+  const amount = BigInt(minor)
+  const absolute = amount < 0n ? -amount : amount
+  return `${amount < 0n ? '-' : ''}${absolute / 100n},${(absolute % 100n)
+    .toString()
+    .padStart(2, '0')}`
+}
+
 export function ExtractionResults({
   candidates,
 }: {
@@ -21,7 +35,7 @@ export function ExtractionResults({
               style: 'currency',
               currency: value.currency,
             }).format(value.minor / 100)
-          : (value.minor / 100).toFixed(2),
+          : formatAmountWithoutCurrency(value.minor),
       ),
     ],
     [

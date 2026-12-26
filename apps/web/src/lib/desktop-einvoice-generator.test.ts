@@ -13,23 +13,73 @@ describe('desktop e-invoice generator', () => {
   beforeEach(() => invoke.mockReset())
 
   it('uses the Tauri command and returns its PDF', async () => {
-    invoke.mockResolvedValue([0, 200, 37, 80, 68, 70, 45])
+    invoke.mockResolvedValue([
+      0,
+      200,
+      ...new TextEncoder().encode('EINV2\n'),
+      1,
+      37,
+      80,
+      68,
+      70,
+      45,
+    ])
     const invoice = reviewedProfileInvoice()
     await expect(
       createDesktopEInvoiceGenerator().generate(
         new Uint8Array([1, 2]),
         invoice,
       ),
-    ).resolves.toEqual(new Uint8Array([37, 80, 68, 70, 45]))
+    ).resolves.toEqual({
+      pdf: new Uint8Array([37, 80, 68, 70, 45]),
+      pdfaValidation: 'passed',
+    })
     expect(invoke).toHaveBeenCalledWith('generate_einvoice', {
       pdf: [1, 2],
-      invoice: JSON.stringify(invoice),
+      invoice: JSON.stringify({
+        desktopExport: {
+          invoice,
+          skipPdfaValidation: false,
+          responseWithPdfaStatus: true,
+        },
+      }),
+    })
+  })
+
+  it('passes a one-export opt-in in the private payload', async () => {
+    invoke.mockResolvedValue([
+      0,
+      200,
+      ...new TextEncoder().encode('EINV2\n'),
+      2,
+      37,
+      80,
+      68,
+      70,
+      45,
+    ])
+    const invoice = reviewedProfileInvoice()
+    await createDesktopEInvoiceGenerator().generate(
+      new Uint8Array([1]),
+      invoice,
+      { skipPdfaValidation: true },
+    )
+    expect(invoke).toHaveBeenCalledWith('generate_einvoice', {
+      pdf: [1],
+      invoice: JSON.stringify({
+        desktopExport: {
+          invoice,
+          skipPdfaValidation: true,
+          responseWithPdfaStatus: true,
+        },
+      }),
     })
   })
 
   it.each([
     undefined,
     [0, 200],
+    [0, 200, 37, 80, 68, 70, 45],
     [0, 200, 37, 80, 68, 70],
     [0, 200, 37, 80, 68, 70, 45, 256],
     [0, 200, 37, 80, 68, 70, 45, '0'],
@@ -42,6 +92,52 @@ describe('desktop e-invoice generator', () => {
       ),
     ).rejects.toMatchObject({ code: 'DESKTOP_UNAVAILABLE' })
   })
+
+  it.each([
+    [1, 'passed'],
+    [3, 'disabled'],
+  ] as const)('returns IPC validation status %s', async (code, status) => {
+    invoke.mockResolvedValue([
+      0,
+      200,
+      ...new TextEncoder().encode('EINV2\n'),
+      code,
+      37,
+      80,
+      68,
+      70,
+      45,
+    ])
+    await expect(
+      createDesktopEInvoiceGenerator().generate(
+        new Uint8Array([1]),
+        reviewedProfileInvoice(),
+      ),
+    ).resolves.toMatchObject({ pdfaValidation: status })
+  })
+
+  it.each([0, 2, 4, 255])(
+    'fails closed for invalid or unrequested IPC status %s',
+    async (code) => {
+      invoke.mockResolvedValue([
+        0,
+        200,
+        ...new TextEncoder().encode('EINV2\n'),
+        code,
+        37,
+        80,
+        68,
+        70,
+        45,
+      ])
+      await expect(
+        createDesktopEInvoiceGenerator().generate(
+          new Uint8Array([1]),
+          reviewedProfileInvoice(),
+        ),
+      ).rejects.toMatchObject({ code: 'PDFA_STATUS_UNAVAILABLE' })
+    },
+  )
 
   it('surfaces startup or termination failure without network fallback', async () => {
     invoke.mockRejectedValue(

@@ -22,6 +22,7 @@ import { InvoiceEditor } from '@/components/invoice-editor'
 import { PdfViewer } from '@/components/pdf-viewer'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { PdfaSkipDialog } from '@/components/pdfa-skip-dialog'
 import { validatePdfFile } from '@/lib/pdf'
 import { SettingsDialog } from '@/components/settings-dialog'
 import {
@@ -49,9 +50,11 @@ export function Home({
   const [fileGeneration, setFileGeneration] = useState(0)
   const activeFileGeneration = useRef(0)
   const [error, setError] = useState<string | null>(null)
+  const [exportWarning, setExportWarning] = useState<string | null>(null)
   const [viewerError, setViewerError] = useState(false)
   const [viewerAttempt, setViewerAttempt] = useState(0)
   const [exporting, setExporting] = useState(false)
+  const [skipDialogOpen, setSkipDialogOpen] = useState(false)
   const [draft, setDraft] = useState<InvoiceDraft | null>(null)
   const [initialSettings] = useState(loadExtractionSettingsState)
   const [settings, setSettings] = useState<ExtractionSettings>(
@@ -207,6 +210,8 @@ export function Home({
 
   function selectFile(candidate: File | undefined) {
     if (!candidate) return
+    setSkipDialogOpen(false)
+    setExportWarning(null)
     exportGeneration.current += 1
     activeFileGeneration.current += 1
     setFileGeneration(activeFileGeneration.current)
@@ -237,25 +242,34 @@ export function Home({
     selectFile(event.dataTransfer.files[0])
   }
 
-  async function generateZugferd() {
+  async function generateZugferd(skipPdfaValidation = false) {
     if (!file || !verifiedInvoice) return
     const generation = exportGeneration.current
     setExporting(true)
     setError(null)
+    setExportWarning(null)
     try {
-      const pdf = await generator.generate(
+      const result = await generator.generate(
         new Uint8Array(await file.arrayBuffer()),
         verifiedInvoice,
+        ...(skipPdfaValidation ? [{ skipPdfaValidation: true }] : []),
       )
       if (generation !== exportGeneration.current) return
       const url = URL.createObjectURL(
-        new Blob([Uint8Array.from(pdf).buffer], { type: 'application/pdf' }),
+        new Blob([Uint8Array.from(result.pdf).buffer], {
+          type: 'application/pdf',
+        }),
       )
       const download = document.createElement('a')
       download.href = url
-      download.download = `${file.name.replace(/\.pdf$/i, '')}-zugferd.pdf`
+      download.download = `${file.name.replace(/\.pdf$/i, '')}-${result.pdfaValidation === 'passed' ? 'zugferd' : 'pdfa-ungeprueft'}.pdf`
       download.click()
       URL.revokeObjectURL(url)
+      if (result.pdfaValidation !== 'passed') {
+        setExportWarning(
+          `${result.pdfaValidation === 'disabled' ? 'Die PDF/A-Prüfung ist in diesem Dienst deaktiviert.' : 'Die PDF/A-Prüfung wurde für diesen Export übersprungen.'} Die heruntergeladene Datei ist nicht auf PDF/A-Konformität geprüft und nicht als ZUGFeRD-konform nachgewiesen, auch wenn ihre Metadaten etwas anderes ausweisen.`,
+        )
+      }
     } catch (caught) {
       setError(
         caught instanceof Error
@@ -366,6 +380,14 @@ export function Home({
                 </Button>
               </div>
             </div>
+            {exportWarning && (
+              <p
+                role="alert"
+                className="mb-2 border border-amber-400 bg-amber-50 px-3 py-2 text-sm text-stone-950"
+              >
+                {exportWarning}
+              </p>
+            )}
             {draft && extractionError && (
               <p className="mb-2 text-sm text-red-700" role="alert">
                 Die erneute Auswertung ist fehlgeschlagen. Bitte erneut
@@ -469,6 +491,9 @@ export function Home({
                             canGenerate={Boolean(verifiedInvoice)}
                             generating={exporting}
                             onGenerate={() => void generateZugferd()}
+                            onGenerateWithoutPdfa={() =>
+                              setSkipDialogOpen(true)
+                            }
                           />
                         ) : (
                           <div className="flex h-full items-start bg-stone-50 p-4">
@@ -523,6 +548,12 @@ export function Home({
             {error}
           </p>
         )}
+        <PdfaSkipDialog
+          open={skipDialogOpen}
+          onOpenChange={setSkipDialogOpen}
+          disabled={!verifiedInvoice || exporting}
+          onConfirm={() => void generateZugferd(true)}
+        />
       </main>
     </div>
   )

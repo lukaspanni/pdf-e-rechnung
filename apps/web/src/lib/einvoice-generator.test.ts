@@ -7,7 +7,10 @@ describe('HTTP e-invoice generator', () => {
   it('sends PDF and invoice as multipart data and returns the PDF response', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(new Uint8Array([1, 2, 3]), {
-        headers: { 'Content-Type': 'application/pdf' },
+        headers: {
+          'Content-Type': 'application/pdf',
+          'x-pdfa-validation': 'passed',
+        },
       }),
     )
     const generator = createHttpEInvoiceGenerator(
@@ -28,7 +31,33 @@ describe('HTTP e-invoice generator', () => {
       JSON.stringify(reviewedSyntheticPayload(mockInvoice, 35700)),
     )
     expect(form.get('pdf')).toBeInstanceOf(Blob)
-    expect(result).toEqual(new Uint8Array([1, 2, 3]))
+    expect(form.has('skipPdfaValidation')).toBe(false)
+    expect(result).toEqual({
+      pdf: new Uint8Array([1, 2, 3]),
+      pdfaValidation: 'passed',
+    })
+  })
+
+  it('sends an explicit skip only for the selected export', async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockImplementation(() =>
+        Promise.resolve(
+          new Response(new Uint8Array([1]), {
+            headers: { 'x-pdfa-validation': 'disabled' },
+          }),
+        ),
+      )
+    const generator = createHttpEInvoiceGenerator('', fetcher)
+    const invoice = reviewedSyntheticPayload(mockInvoice, 35700)
+    await generator.generate(new Uint8Array([1]), invoice, {
+      skipPdfaValidation: true,
+    })
+    await generator.generate(new Uint8Array([1]), invoice)
+    const first = fetcher.mock.calls[0]?.[1]?.body as FormData
+    const second = fetcher.mock.calls[1]?.[1]?.body as FormData
+    expect(first.get('skipPdfaValidation')).toBe('true')
+    expect(second.has('skipPdfaValidation')).toBe(false)
   })
 
   it('maps structured server errors to a client error', async () => {
@@ -55,7 +84,11 @@ describe('HTTP e-invoice generator', () => {
   it('includes reviewed terms and structured clauses in multipart JSON', async () => {
     const fetcher = vi
       .fn<typeof fetch>()
-      .mockResolvedValue(new Response(new Uint8Array([1])))
+      .mockResolvedValue(
+        new Response(new Uint8Array([1]), {
+          headers: { 'x-pdfa-validation': 'passed' },
+        }),
+      )
     const invoice = reviewedSyntheticPayload(
       {
         ...mockInvoice,
@@ -78,4 +111,40 @@ describe('HTTP e-invoice generator', () => {
       invoice.payment,
     )
   })
+
+  it.each(['passed', 'disabled', 'skipped'] as const)(
+    'returns the actual %s status',
+    async (status) => {
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          new Response(new Uint8Array([1]), {
+            headers: { 'x-pdfa-validation': status },
+          }),
+        )
+      const result = await createHttpEInvoiceGenerator('', fetcher).generate(
+        new Uint8Array([1]),
+        reviewedSyntheticPayload(mockInvoice, 35700),
+        { skipPdfaValidation: status === 'skipped' },
+      )
+      expect(result.pdfaValidation).toBe(status)
+    },
+  )
+
+  it.each([undefined, '', 'true', 'passed, skipped', 'PASSED', 'skipped'])(
+    'rejects missing, invalid or unrequested status %s',
+    async (status) => {
+      const headers =
+        status === undefined ? {} : { 'x-pdfa-validation': status }
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(new Response(new Uint8Array([1]), { headers }))
+      await expect(
+        createHttpEInvoiceGenerator('', fetcher).generate(
+          new Uint8Array([1]),
+          reviewedSyntheticPayload(mockInvoice, 35700),
+        ),
+      ).rejects.toMatchObject({ code: 'PDFA_STATUS_UNAVAILABLE' })
+    },
+  )
 })

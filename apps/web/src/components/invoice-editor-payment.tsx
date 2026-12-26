@@ -18,6 +18,7 @@ import type {
 import type {
   ApplyInvoiceUpdate,
   BindInvoiceField,
+  GetBulkConfirmationControl,
   SelectInvoiceField,
   UpdateInvoiceField,
 } from './invoice-editor-types'
@@ -33,6 +34,7 @@ export function InvoicePayment({
   selectField,
   completeReview,
   issueMessages,
+  getBulkConfirmationControl,
 }: {
   draft: InvoiceDraft
   sellerProfile: SellerProfile
@@ -43,6 +45,7 @@ export function InvoicePayment({
   selectField: SelectInvoiceField
   completeReview: (path: string) => void
   issueMessages: Map<string, string>
+  getBulkConfirmationControl: GetBulkConfirmationControl
 }) {
   const netSuggestion = netDueDateSuggestion(draft)
   const changeAnchor = (
@@ -110,7 +113,10 @@ export function InvoicePayment({
     accountIban !== bic.profileAccountReleaseIban,
   )
   return (
-    <Section title="Zahlung">
+    <Section
+      title="Zahlung"
+      bulkConfirm={getBulkConfirmationControl('payment')}
+    >
       <div className="sm:col-span-2">
         <Field
           label="Unbedingter Zahlbetrag laut PDF"
@@ -133,8 +139,17 @@ export function InvoicePayment({
                 <button
                   type="button"
                   className="underline"
-                  onClick={() => selectField('payment.printedPayable', { value: observation.amountMinor, status: 'extracted', source: observation.source })}
-                >Seite {observation.source.page}: {observation.source.sourceText}</button>
+                  onClick={() =>
+                    selectField('payment.printedPayable', {
+                      value: observation.amountMinor,
+                      status: 'extracted',
+                      source: observation.source,
+                    })
+                  }
+                >
+                  Seite {observation.source.page}:{' '}
+                  {observation.source.sourceText}
+                </button>
               </li>
             ))}
           </ul>
@@ -224,14 +239,16 @@ export function InvoicePayment({
         }
         multiline
       />
-      <PaymentClauses
-        draft={draft}
-        issueMessages={issueMessages}
-        selectField={selectField}
-        changeClauseValue={changeClauseValue}
-        changeAnchor={changeAnchor}
-        completeReview={completeReview}
-      />
+      <div className="grid gap-3 sm:col-span-2">
+        <PaymentClauses
+          draft={draft}
+          issueMessages={issueMessages}
+          selectField={selectField}
+          changeClauseValue={changeClauseValue}
+          changeAnchor={changeAnchor}
+          completeReview={completeReview}
+        />
+      </div>
       {(
         [
           ['discountAmountMinor', 'Skontobetrag'],

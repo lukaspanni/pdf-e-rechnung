@@ -26,6 +26,20 @@ export async function handleGenerateEInvoiceForm(
 ): Promise<EndpointResult> {
   const pdfPart = form.get('pdf')
   const invoicePart = form.get('invoice')
+  const skipParts = form.getAll('skipPdfaValidation')
+  if (
+    skipParts.length > 1 ||
+    (skipParts.length === 1 &&
+      skipParts[0] !== 'true' &&
+      skipParts[0] !== 'false')
+  ) {
+    return json(400, {
+      error: {
+        code: 'INVALID_REQUEST',
+        message: 'Invalid PDF/A validation option.',
+      },
+    })
+  }
   if (!(pdfPart instanceof Blob) || typeof invoicePart !== 'string') {
     return json(400, {
       error: {
@@ -55,6 +69,7 @@ export async function handleGenerateEInvoiceForm(
     generationRequest = parseGenerateEInvoiceRequest({
       invoice,
       pdf: new Uint8Array(await pdfPart.arrayBuffer()),
+      skipPdfaValidation: skipParts[0] === 'true',
     })
   } catch (error) {
     return json(400, {
@@ -77,7 +92,12 @@ export async function handleGenerateEInvoiceForm(
       status: 200,
       headers: {
         'content-type': 'application/pdf',
-        'content-disposition': 'attachment; filename="invoice-zugferd.pdf"',
+        'content-disposition':
+          result.pdfaValidation === 'passed'
+            ? 'attachment; filename="invoice-zugferd.pdf"'
+            : 'attachment; filename="invoice-pdfa-unchecked.pdf"',
+        'x-pdfa-validation': result.pdfaValidation,
+        'access-control-expose-headers': 'x-pdfa-validation',
       },
       body: result.pdf,
     }

@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import {
   EInvoiceGenerationError,
+  parsePdfaValidationStatus,
   throwGenerationError,
 } from './http-einvoice-generator'
 import type { EInvoiceGenerator } from './einvoice-generator'
@@ -10,12 +11,18 @@ const unavailable =
 
 export function createDesktopEInvoiceGenerator(): EInvoiceGenerator {
   return {
-    async generate(pdf, invoice) {
+    async generate(pdf, invoice, options) {
       let raw: unknown
       try {
         raw = await invoke<unknown>('generate_einvoice', {
           pdf: Array.from(pdf),
-          invoice: JSON.stringify(invoice),
+          invoice: JSON.stringify({
+            desktopExport: {
+              invoice,
+              skipPdfaValidation: options?.skipPdfaValidation === true,
+              responseWithPdfaStatus: true,
+            },
+          }),
         })
       } catch (error) {
         throw new EInvoiceGenerationError(
@@ -44,17 +51,27 @@ export function createDesktopEInvoiceGenerator(): EInvoiceGenerator {
           new Response(bytes.slice(2), { status: 400 }),
         )
       }
+      // EINV2 + one status byte is only emitted when explicitly requested.
       if (
-        bytes.length < 7 ||
-        bytes[2] !== 0x25 ||
-        bytes[3] !== 0x50 ||
-        bytes[4] !== 0x44 ||
-        bytes[5] !== 0x46 ||
-        bytes[6] !== 0x2d
+        bytes.length < 14 ||
+        new TextDecoder().decode(bytes.slice(2, 8)) !== 'EINV2\n'
       ) {
         throw new EInvoiceGenerationError(unavailable, 'DESKTOP_UNAVAILABLE')
       }
-      return bytes.slice(2)
+      const pdfaValidation = parsePdfaValidationStatus(
+        bytes[8] === 1
+          ? 'passed'
+          : bytes[8] === 2
+            ? 'skipped'
+            : bytes[8] === 3
+              ? 'disabled'
+              : undefined,
+        options?.skipPdfaValidation === true,
+      )
+      const resultPdf = bytes.slice(9)
+      if (new TextDecoder().decode(resultPdf.slice(0, 5)) !== '%PDF-')
+        throw new EInvoiceGenerationError(unavailable, 'DESKTOP_UNAVAILABLE')
+      return { pdf: resultPdf, pdfaValidation }
     },
   }
 }

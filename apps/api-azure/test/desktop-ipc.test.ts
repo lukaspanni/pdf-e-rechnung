@@ -24,6 +24,7 @@ function runSidecar(
   input: Buffer,
   resourceDirectory?: string,
   missingValidator = false,
+  enabled?: boolean,
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const executable = process.env['DESKTOP_TEST_EXECUTABLE']
@@ -40,7 +41,10 @@ function runSidecar(
         stdio: ['pipe', 'pipe', 'pipe'],
         env: {
           ...process.env,
-          EINVOICE_PDFA_ENABLED: process.env['EINVOICE_PDFA_ENABLED'] ?? 'true',
+          EINVOICE_PDFA_ENABLED:
+            enabled === undefined
+              ? (process.env['EINVOICE_PDFA_ENABLED'] ?? 'true')
+              : String(enabled),
           EINVOICE_DESKTOP_RESOURCE_DIR:
             resourceDirectory ?? process.env['DESKTOP_TEST_RESOURCE_DIR'],
           ...(missingValidator
@@ -75,6 +79,97 @@ function runSidecar(
 }
 
 describe('desktop private pipe protocol', () => {
+  it('negotiates actual status without changing legacy frames', async () => {
+    const source = await PDFDocument.create()
+    source.addPage()
+    const pdf = await source.save()
+    const invoice = await reviewSyntheticPdf(reviewedProfileInvoice(), pdf)
+    const envelope = (
+      skipPdfaValidation: boolean,
+      responseWithPdfaStatus: unknown,
+    ) =>
+      request(
+        JSON.stringify({
+          desktopExport: {
+            invoice,
+            skipPdfaValidation,
+            responseWithPdfaStatus,
+          },
+        }),
+        pdf,
+      )
+    const disabled = await runSidecar(
+      envelope(false, true),
+      undefined,
+      true,
+      false,
+    )
+    expect(disabled.readUInt16BE()).toBe(200)
+    expect(disabled.subarray(2, 8).toString()).toBe('EINV2\n')
+    expect(disabled[8]).toBe(3)
+    expect(disabled.subarray(9, 14).toString()).toBe('%PDF-')
+    const skipped = await runSidecar(
+      envelope(true, true),
+      undefined,
+      true,
+      true,
+    )
+    expect(skipped.readUInt16BE()).toBe(200)
+    expect(skipped.subarray(2, 8).toString()).toBe('EINV2\n')
+    expect(skipped[8]).toBe(2)
+    expect(skipped.subarray(9, 14).toString()).toBe('%PDF-')
+    const legacy = await runSidecar(
+      envelope(false, false),
+      undefined,
+      true,
+      false,
+    )
+    expect(legacy.readUInt16BE()).toBe(200)
+    expect(legacy.subarray(2, 7).toString()).toBe('%PDF-')
+    expect(
+      (
+        await runSidecar(envelope(false, 'true'), undefined, true, false)
+      ).readUInt16BE(),
+    ).toBe(400)
+    expect(
+      (
+        await runSidecar(envelope(false, true), undefined, true, true)
+      ).readUInt16BE(),
+    ).toBe(503)
+  }, 30_000)
+  it.skipIf(process.env['EINVOICE_PDFA_ENABLED'] === 'false')(
+    'requires a valid per-export opt-in through the private pipe',
+    async () => {
+      const source = await PDFDocument.create()
+      source.addPage()
+      const pdf = await source.save()
+      const invoice = await reviewSyntheticPdf(reviewedProfileInvoice(), pdf)
+      const envelope = (skipPdfaValidation: unknown) =>
+        request(
+          JSON.stringify({ desktopExport: { invoice, skipPdfaValidation } }),
+          pdf,
+        )
+      const skipped = await runSidecar(envelope(true), undefined, true)
+      expect(skipped.readUInt16BE()).toBe(200)
+      expect(skipped.subarray(2, 7).toString()).toBe('%PDF-')
+      expect(
+        (await runSidecar(envelope(false), undefined, true)).readUInt16BE(),
+      ).toBe(503)
+      expect(
+        (await runSidecar(envelope('true'), undefined, true)).readUInt16BE(),
+      ).toBe(400)
+      expect(
+        (
+          await runSidecar(
+            request(JSON.stringify(invoice), pdf),
+            undefined,
+            true,
+          )
+        ).readUInt16BE(),
+      ).toBe(503)
+    },
+    30_000,
+  )
   it('generates PDFs in independent concurrent sidecars', async () => {
     const source = await PDFDocument.create()
     source.addPage()

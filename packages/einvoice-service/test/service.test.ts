@@ -85,6 +85,7 @@ describe('generateEInvoice', () => {
     ).resolves.toEqual({
       pdf: generated,
       profile: 'EN16931',
+      pdfaValidation: 'passed',
     })
     expect(generateZugferdPdf).toHaveBeenCalledWith(pdf, invoice)
     expect(validateZugferdXml).toHaveBeenCalledOnce()
@@ -118,6 +119,115 @@ describe('generateEInvoice', () => {
     ).rejects.toMatchObject({
       code: 'PDFA_VALIDATION_UNAVAILABLE',
     })
+    await expect(
+      generateEInvoice({ invoice, pdf }, typedLogger, now, () =>
+        Promise.reject(new Error('validator failure')),
+      ),
+    ).rejects.toMatchObject({ code: 'PDFA_VALIDATION_UNAVAILABLE' })
+    for (const invalid of [
+      undefined,
+      null,
+      {},
+      { kind: 'noncompliant', clauses: 'bad' },
+    ]) {
+      await expect(
+        generateEInvoice({ invoice, pdf }, typedLogger, now, () =>
+          Promise.resolve(invalid as never),
+        ),
+      ).rejects.toMatchObject({ code: 'PDFA_VALIDATION_UNAVAILABLE' })
+    }
+  })
+
+  it('skips only PDF/A for the explicitly requested export', async () => {
+    const generated = new Uint8Array([3, 4])
+    vi.mocked(generateZugferdPdf).mockResolvedValue(generated)
+    vi.mocked(extractZugferdXml).mockResolvedValue('invoice')
+    vi.mocked(createZugferdXml).mockResolvedValue('invoice')
+    vi.mocked(validateZugferdXml).mockResolvedValue({
+      valid: true,
+      profile: 'en16931',
+      errors: [],
+    })
+    const unavailable = vi.fn(() =>
+      Promise.resolve({ kind: 'unavailable' as const }),
+    )
+    await expect(
+      generateEInvoice(
+        { invoice, pdf, skipPdfaValidation: true },
+        typedLogger,
+        now,
+        unavailable,
+      ),
+    ).resolves.toMatchObject({ pdf: generated, pdfaValidation: 'skipped' })
+    expect(unavailable).not.toHaveBeenCalled()
+    expect(validateZugferdXml).toHaveBeenCalledOnce()
+    await expect(
+      generateEInvoice({ invoice, pdf }, typedLogger, now, unavailable),
+    ).rejects.toMatchObject({ code: 'PDFA_VALIDATION_UNAVAILABLE' })
+    await expect(
+      generateEInvoice(
+        { invoice, pdf, skipPdfaValidation: false },
+        typedLogger,
+        now,
+        unavailable,
+      ),
+    ).rejects.toMatchObject({ code: 'PDFA_VALIDATION_UNAVAILABLE' })
+    await expect(
+      generateEInvoice({ invoice, pdf }, typedLogger, now, null),
+    ).resolves.toMatchObject({ pdfaValidation: 'disabled' })
+    await expect(
+      generateEInvoice(
+        { invoice, pdf, skipPdfaValidation: true },
+        typedLogger,
+        now,
+        null,
+      ),
+    ).resolves.toMatchObject({ pdfaValidation: 'disabled' })
+    await expect(
+      generateEInvoice(
+        { invoice, pdf, skipPdfaValidation: 'true' } as never,
+        typedLogger,
+        now,
+        unavailable,
+      ),
+    ).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    vi.mocked(validateZugferdXml).mockResolvedValue({
+      valid: false,
+      profile: 'en16931',
+      errors: ['bad XML'],
+    })
+    await expect(
+      generateEInvoice(
+        { invoice, pdf, skipPdfaValidation: true },
+        typedLogger,
+        now,
+        unavailable,
+      ),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+    vi.mocked(validateZugferdXml).mockResolvedValue({
+      valid: true,
+      profile: 'en16931',
+      errors: [],
+    })
+    vi.mocked(createZugferdXml).mockResolvedValue('different invoice')
+    await expect(
+      generateEInvoice(
+        { invoice, pdf, skipPdfaValidation: true },
+        typedLogger,
+        now,
+        unavailable,
+      ),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+    const changed = Uint8Array.from(pdf)
+    changed[changed.length - 1] = 3
+    await expect(
+      generateEInvoice(
+        { invoice, pdf: changed, skipPdfaValidation: true },
+        typedLogger,
+        now,
+        unavailable,
+      ),
+    ).rejects.toMatchObject({ code: 'INVALID_INVOICE' })
   })
 
   it('maps invalid requests to structured application errors', async () => {

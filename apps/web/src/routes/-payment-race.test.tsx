@@ -87,13 +87,17 @@ describe('payment edits during extraction', () => {
         result.draft.sourcePdfIdentity,
       )
       vi.mocked(runInvoiceExtraction).mockResolvedValue(result)
-      let finish: ((pdf: Uint8Array) => void) | undefined
+      let finish:
+        | ((result: { pdf: Uint8Array; pdfaValidation: 'passed' }) => void)
+        | undefined
       const generator = {
         generate: vi.fn(
           () =>
-            new Promise<Uint8Array>((resolve) => {
-              finish = resolve
-            }),
+            new Promise<{ pdf: Uint8Array; pdfaValidation: 'passed' }>(
+              (resolve) => {
+                finish = resolve
+              },
+            ),
         ),
       }
       const createObjectURL = vi.fn(() => 'blob:synthetic')
@@ -146,7 +150,7 @@ describe('payment edits during extraction', () => {
         )
       }
       await act(() => {
-        finish?.(pdf)
+        finish?.({ pdf, pdfaValidation: 'passed' })
       })
       if (change === 'none') {
         expect(createObjectURL).toHaveBeenCalledOnce()
@@ -186,7 +190,7 @@ describe('payment edits during extraction', () => {
     await waitFor(() => expect(download).toBeEnabled())
     expect(
       screen.getByLabelText('Unbedingter Zahlbetrag laut PDF'),
-    ).toHaveValue('357.00')
+    ).toHaveValue('357,00')
     await user.click(
       screen.getByRole('button', { name: 'Erkennung erneut ausführen' }),
     )
