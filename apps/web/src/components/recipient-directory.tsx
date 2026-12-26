@@ -138,7 +138,8 @@ export function RecipientDirectory({
           edited.competingEvidence = evidence
         }
         if (
-          field.status === 'user-confirmed' &&
+          (field.status === 'user-confirmed' ||
+            field.status === 'user-edited') &&
           field.value !== selected[key]
         ) {
           edited.reviewRequired = true
