@@ -2,6 +2,8 @@ import { AlertCircle, CheckCircle2, Circle, Info } from 'lucide-react'
 import { formatMoney } from '@app/invoice-core'
 import { UnitCodeControl } from './unit-code-control'
 import type { DraftField } from '@app/invoice-core'
+import type { BulkConfirmSection } from './invoice-editor-bulk-confirm'
+import type { BulkConfirmationControl } from './invoice-editor-types'
 import { fieldNeedsReview } from '@/lib/review'
 import { Button } from '@/components/ui/button'
 import { DecimalInput } from '@/components/decimal-input'
@@ -330,19 +332,57 @@ export function Section({
   title,
   children,
   columns = 2,
+  bulkConfirm,
 }: {
   title: string
   children: React.ReactNode
   columns?: 1 | 2
+  bulkConfirm?: BulkConfirmationControl
 }) {
   return (
     <section className="border-b border-stone-200 px-4 py-4">
-      <h2 className="mb-3 text-sm font-semibold text-stone-900">{title}</h2>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-stone-900">{title}</h2>
+        {bulkConfirm && <BulkConfirmButton title={title} {...bulkConfirm} />}
+      </div>
       <div
         className={`grid gap-3 ${columns === 2 ? 'sm:grid-cols-2' : 'grid-cols-1'}`}
       >
         {children}
       </div>
     </section>
+  )
+}
+
+export function BulkConfirmButton({
+  title,
+  section,
+  eligibleCount,
+  onConfirm,
+}: {
+  title: string
+  section: BulkConfirmSection
+  eligibleCount: number
+  onConfirm: () => void
+}) {
+  if (eligibleCount < 1) return null
+
+  const text =
+    eligibleCount === 1
+      ? '1 prüfbares Feld bestätigen'
+      : `${eligibleCount} prüfbare Felder bestätigen`
+  const id = `invoice-${section}-bulk-confirm`
+  return (
+    <Button
+      id={id}
+      name={id}
+      type="button"
+      size="sm"
+      variant="outline"
+      aria-label={`Prüfbare Felder in ${title} bestätigen: ${eligibleCount}`}
+      onClick={onConfirm}
+    >
+      {text}
+    </Button>
   )
 }

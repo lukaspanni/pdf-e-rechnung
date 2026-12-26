@@ -3,12 +3,13 @@ import {
   occurrenceContextKey,
   setDuplicatePageDecision,
 } from '@app/invoice-core'
-import { Field } from './invoice-editor-field'
+import { BulkConfirmButton, Field } from './invoice-editor-field'
 import type { InvoiceDraft } from '@app/invoice-core'
 import type { PdfViewerController } from '@/lib/pdf-source'
 import type {
   ApplyInvoiceUpdate,
   BindInvoiceField,
+  GetBulkConfirmationControl,
   UpdateInvoiceField,
 } from './invoice-editor-types'
 import {
@@ -23,12 +24,14 @@ export function InvoiceLines({
   update,
   applyUpdate,
   viewerController,
+  getBulkConfirmationControl,
 }: {
   draft: InvoiceDraft
   bind: BindInvoiceField
   update: UpdateInvoiceField
   applyUpdate: ApplyInvoiceUpdate
   viewerController?: PdfViewerController | null | undefined
+  getBulkConfirmationControl: GetBulkConfirmationControl
 }) {
   const addLine = () =>
     applyUpdate((current) => ({
@@ -90,16 +93,22 @@ export function InvoiceLines({
     <section className="border-b border-stone-200 px-4 py-4">
       <div className="mb-3 flex items-center justify-between">
         <h2 className="text-sm font-semibold">Rechnungspositionen</h2>
-        <Button
-          id="invoice-line-add"
-          name="invoice-line-add"
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={addLine}
-        >
-          <Plus /> Position hinzufügen
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <BulkConfirmButton
+            title="Rechnungspositionen"
+            {...getBulkConfirmationControl('lines')}
+          />
+          <Button
+            id="invoice-line-add"
+            name="invoice-line-add"
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={addLine}
+          >
+            <Plus /> Position hinzufügen
+          </Button>
+        </div>
       </div>
       {draft.duplicatePageProposals?.map((proposal) => (
         <div

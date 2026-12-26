@@ -1,4 +1,14 @@
 import type { DraftField, InvoiceDraft } from '@app/invoice-core'
+import type { BulkConfirmSection } from './invoice-editor-bulk-confirm'
+
+export type BulkConfirmationControl = {
+  section: BulkConfirmSection
+  eligibleCount: number
+  onConfirm: () => void
+}
+export type GetBulkConfirmationControl = (
+  section: BulkConfirmSection,
+) => BulkConfirmationControl
 
 export type ApplyInvoiceUpdate = (
   change: (current: InvoiceDraft) => InvoiceDraft,

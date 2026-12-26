@@ -4,7 +4,6 @@ import {
   editDraftField,
   invalidateDerivedDueDate,
   invalidateExportReviews,
-  matchOccurrence,
   parsePaymentConditions,
   paymentAnchorIssue,
   refreshPaymentConditions,
@@ -13,8 +12,9 @@ import {
   validateInvoiceDraft,
 } from '@app/invoice-core'
 import { Field, Section } from './invoice-editor-field'
+import { useInvoiceBulkConfirmation } from './invoice-editor-bulk-confirm-state'
 import { money } from './invoice-editor-numbers'
-import { draftFieldLocation } from './invoice-editor-path'
+import { draftFieldLocation, remapInvoiceLinePath } from './invoice-editor-path'
 import { InvoiceReview, reviewFieldFingerprint } from './invoice-editor-review'
 import { InvoiceParties } from './invoice-editor-parties'
 import { InvoiceLines } from './invoice-editor-lines'
@@ -35,21 +35,6 @@ type Props = {
   canGenerate?: boolean
   generating?: boolean
   onGenerate?: () => void
-}
-
-function remapLinePath(
-  path: string,
-  previous: InvoiceDraft['lines'],
-  next: InvoiceDraft['lines'],
-): string | null {
-  const match = /^lines\.(\d+)\.(.+)$/.exec(path)
-  if (!match) return path
-  const old = previous[Number(match[1])]
-  if (!old) return null
-  const index = old.manualId
-    ? next.findIndex((line) => line.manualId === old.manualId)
-    : matchOccurrence({ line: old, candidates: next, peers: previous })
-  return index === undefined || index < 0 ? null : `lines.${index}.${match[2]}`
 }
 
 const text = (value: string) => value
@@ -76,12 +61,12 @@ export function InvoiceEditor({
     previousLines.current = draft.lines
     if (previous === draft.lines) return
     setSelectedPath((path) =>
-      path ? remapLinePath(path, previous, draft.lines) : null,
+      path ? remapInvoiceLinePath(path, previous, draft.lines) : null,
     )
     setCompletedReviews((completed) => {
       const next = new Map<string, CompletedReview>()
       for (const issue of completed.values()) {
-        const path = remapLinePath(issue.path, previous, draft.lines)
+        const path = remapInvoiceLinePath(issue.path, previous, draft.lines)
         if (path) next.set(path, { ...issue, path })
       }
       return next
@@ -245,6 +230,13 @@ export function InvoiceEditor({
   }
   const issues = validateInvoiceDraft(draft)
   const reviewQueue = buildReviewQueue(draft)
+  const getBulkConfirmationControl = useInvoiceBulkConfirmation({
+    draft,
+    reviewQueue,
+    validationIssues: issues,
+    applyUpdate,
+    setCompletedReviews,
+  })
   const reviewItems = [
     ...reviewQueue,
     ...[...completedReviews.values()].filter(
@@ -300,7 +292,10 @@ export function InvoiceEditor({
           onGenerate,
         }}
       />
-      <Section title="Allgemein">
+      <Section
+        title="Allgemein"
+        bulkConfirm={getBulkConfirmationControl('general')}
+      >
         <Field
           label="Rechnungsnummer"
           {...bind('number', draft.number)}
@@ -360,13 +355,34 @@ export function InvoiceEditor({
         />
       </Section>
       <InvoiceParties
-        {...{ draft, sellerProfile, bind, update, applyUpdate }}
+        {...{
+          draft,
+          sellerProfile,
+          bind,
+          update,
+          applyUpdate,
+          getBulkConfirmationControl,
+        }}
       />
       <InvoiceLines
-        {...{ draft, bind, update, applyUpdate, viewerController }}
+        {...{
+          draft,
+          bind,
+          update,
+          applyUpdate,
+          viewerController,
+          getBulkConfirmationControl,
+        }}
       />
       <InvoiceTotals
-        {...{ draft, bind, update, applyUpdate, chooseAlternative }}
+        {...{
+          draft,
+          bind,
+          update,
+          applyUpdate,
+          chooseAlternative,
+          getBulkConfirmationControl,
+        }}
       />
       <InvoicePayment
         {...{
@@ -379,6 +395,7 @@ export function InvoiceEditor({
           selectField,
           completeReview,
           issueMessages,
+          getBulkConfirmationControl,
         }}
       />
     </aside>
