@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { editDraftField } from '@app/invoice-core'
+import { RecipientLegacyControls } from './recipient-legacy-controls'
 import type { DraftParty, InvoiceDraft } from '@app/invoice-core'
+import type { LegacyRecipients } from '@/lib/use-recipient-directory'
 import type {
   Recipient,
   RecipientKey,
@@ -38,11 +40,12 @@ export type RecipientDirectoryProps = {
   problem: string | null
   detectedBuyer: DraftParty | null
   busy: boolean
-  legacyPresent: boolean
-  legacyDeletable: boolean
+  legacy: LegacyRecipients
+  legacyChanged: boolean
+  legacyAvailable: boolean
   onAdd: (recipient: Recipient) => Promise<boolean>
   onDelete: (id: string) => Promise<boolean>
-  onDeleteLegacy: () => boolean
+  onImportLegacy: (ids: Array<string>, revision: number) => Promise<boolean>
 }
 
 export function RecipientDirectory({
@@ -55,9 +58,7 @@ export function RecipientDirectory({
   directory: RecipientDirectoryProps
 }) {
   const [selectedId, setSelectedId] = useState('')
-  const [confirming, setConfirming] = useState<
-    'save' | 'delete' | 'legacy' | null
-  >(null)
+  const [confirming, setConfirming] = useState<'save' | 'delete' | null>(null)
   const [pendingValues, setPendingValues] = useState<RecipientValues | null>(
     null,
   )
@@ -135,7 +136,11 @@ export function RecipientDirectory({
         }
         if (evidence && (evidence.value !== selected[key] || newEvidence)) {
           edited.competingEvidence = evidence
-        } else if (field.status === 'user-confirmed' && !evidence) {
+        }
+        if (
+          field.status === 'user-confirmed' &&
+          field.value !== selected[key]
+        ) {
           edited.reviewRequired = true
         }
         next.buyer[key] = edited
@@ -315,59 +320,13 @@ export function RecipientDirectory({
           </Button>
         </div>
       )}
-      {directory.legacyPresent && (
-        <div>
-          <p>
-            Eine alte localStorage-Kopie bleibt erhalten und wird durch das
-            Löschen einzelner Einträge nicht entfernt. Ältere App-Fenster
-            schließen, bevor die Kopie gelöscht wird.
-          </p>
-          {!directory.legacyDeletable ? (
-            <p>
-              Die alte Kopie bleibt erhalten, bis der Import erfolgreich
-              abgeschlossen ist.
-            </p>
-          ) : confirming === 'legacy' ? (
-            <div>
-              <p>
-                Alte Kopie unwiderruflich löschen? Änderungen aus älteren
-                App-Fenstern könnten nicht importiert sein.
-              </p>
-              <Button
-                type="button"
-                size="sm"
-                disabled={directory.busy}
-                onClick={() => {
-                  if (directory.onDeleteLegacy()) {
-                    setConfirming(null)
-                    setMessage('Alte Kopie gelöscht.')
-                  }
-                }}
-              >
-                Alte Kopie löschen bestätigen
-              </Button>{' '}
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setConfirming(null)}
-              >
-                Abbrechen
-              </Button>
-            </div>
-          ) : (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={directory.busy}
-              onClick={() => setConfirming('legacy')}
-            >
-              Alte Kopie löschen
-            </Button>
-          )}
-        </div>
-      )}
+      <RecipientLegacyControls
+        key={directory.legacy.revision}
+        legacy={directory.legacy}
+        changed={directory.legacyChanged}
+        available={directory.legacyAvailable}
+        onImport={directory.onImportLegacy}
+      />
       {message && <p role="status">{message}</p>}
       {directory.problem && (
         <p role="alert" className="text-red-700">
@@ -382,8 +341,8 @@ export function RecipientDirectory({
           <p>PDF-Vergleich unvollständig: Name nicht erkannt.</p>
         ) : comparisons.length === 0 ? (
           <p>
-            Kein gespeicherter Empfänger mit erkanntem Namen oder gleicher
-            Adresse.
+            Kein gespeicherter Empfänger mit erkanntem Namen oder zwei
+            übereinstimmenden Adressfeldern.
           </p>
         ) : (
           comparisons.map(({ recipient, differing, missing, uncertain }) => (

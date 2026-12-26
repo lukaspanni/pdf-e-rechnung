@@ -8,6 +8,8 @@ import { runInvoiceExtraction } from '@app/invoice-extraction'
 import { Home } from './index'
 import type { DocumentModel } from '@app/pdf-core'
 import type * as Extraction from '@app/invoice-extraction'
+import { openAppDatabase } from '@/lib/database'
+import { importSelectedRecipients } from '@/lib/recipient-repository'
 
 vi.mock('@app/invoice-extraction', async (original) => ({
   ...(await original<typeof Extraction>()),
@@ -64,7 +66,7 @@ const extraction = async (street: string) => {
 }
 
 describe('recipient PDF detection lifecycle', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubGlobal('indexedDB', new IDBFactory())
     const values = new Map<string, string>()
     vi.stubGlobal('localStorage', {
@@ -76,6 +78,9 @@ describe('recipient PDF detection lifecycle', () => {
       'pdf-e-rechnung.recipient-companies.v1',
       JSON.stringify({ version: 1, recipients: [recipient] }),
     )
+    const database = await openAppDatabase()
+    await importSelectedRecipients(database, [recipient])
+    database.close()
     vi.resetAllMocks()
   })
   afterEach(() => vi.unstubAllGlobals())

@@ -45,8 +45,9 @@ function Editor({
         problem: null,
         detectedBuyer,
         busy: false,
-        legacyPresent: false,
-        legacyDeletable: false,
+        legacy: { kind: 'none', revision: 0 },
+        legacyChanged: false,
+        legacyAvailable: true,
         onAdd: (recipient) => {
           setRecipients((current) => [...current, recipient])
           return Promise.resolve(true)
@@ -55,7 +56,7 @@ function Editor({
           setRecipients((current) => current.filter((entry) => entry.id !== id))
           return Promise.resolve(true)
         },
-        onDeleteLegacy: () => true,
+        onImportLegacy: () => Promise.resolve(true),
       }}
     />
   )
@@ -165,6 +166,17 @@ describe('recipient directory controls', () => {
     ).toBeInTheDocument()
   })
 
+  it('displays a partial address candidate with differing name and missing city', () => {
+    const draft = createInvoiceDraft()
+    draft.buyer.name = { value: 'Andere GmbH', status: 'extracted' }
+    draft.buyer.street = { value: record.street, status: 'extracted' }
+    draft.buyer.postalCode = { value: record.postalCode, status: 'extracted' }
+    render(<Editor initial={draft} onUpdate={vi.fn()} />)
+    expect(screen.getByText(/Abweichend: Name/)).toHaveTextContent(
+      'Vergleich unvollständig: Ort',
+    )
+  })
+
   it('reopens confirmed PDF conflicts and requires VAT review on recipient change', async () => {
     const user = userEvent.setup()
     const draft = createInvoiceDraft()
@@ -213,6 +225,51 @@ describe('recipient directory controls', () => {
       (onUpdate.mock.lastCall?.[0] as InvoiceDraft).buyer.name,
     ).toMatchObject({ value: record.name, reviewRequired: true })
   })
+
+  it.each(['name', 'street', 'postalCode', 'city', 'countryCode'] as const)(
+    'requires renewed review for a confirmed %s even when PDF evidence matches',
+    async (key) => {
+      const user = userEvent.setup()
+      const draft = createInvoiceDraft()
+      draft.buyer[key] = {
+        value: 'Vorher',
+        status: 'user-confirmed',
+        pdfEvidence: { value: record[key] },
+      }
+      const detectedBuyer = {
+        ...draft.buyer,
+        [key]: { value: record[key], status: 'extracted' as const },
+      }
+      const onUpdate = vi.fn()
+      render(
+        <Editor
+          initial={draft}
+          onUpdate={onUpdate}
+          detectedBuyer={detectedBuyer}
+        />,
+      )
+      await user.selectOptions(
+        screen.getByLabelText('Gespeicherter Empfänger'),
+        'one',
+      )
+      await user.click(
+        screen.getByRole('button', { name: 'Auswahl übernehmen' }),
+      )
+      const next = onUpdate.mock.lastCall?.[0] as InvoiceDraft
+      expect(next.buyer[key]).toMatchObject({
+        value: record[key],
+        status: 'user-edited',
+        reviewRequired: true,
+        pdfEvidence: { value: record[key] },
+      })
+      expect(() => verifyInvoiceDraft(next)).toThrow(
+        'Angaben müssen erneut geprüft werden.',
+      )
+      expect(confirmDraftField(next.buyer[key])).not.toHaveProperty(
+        'reviewRequired',
+      )
+    },
+  )
 
   it('retains unresolved competing evidence when a later detection differs', async () => {
     const user = userEvent.setup()

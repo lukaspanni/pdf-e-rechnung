@@ -4,7 +4,7 @@ import { DatabaseError, openAppDatabase } from './database'
 import {
   addRecipient,
   deleteRecipient,
-  initializeRecipients,
+  importSelectedRecipients,
   listRecipients,
 } from './recipient-repository'
 import type { AppDatabase } from './database'
@@ -18,7 +18,6 @@ const recipient: Recipient = {
   city: 'Musterstadt',
   countryCode: 'DE',
 }
-const legacy = JSON.stringify({ version: 1, recipients: [recipient] })
 let databases: Array<AppDatabase> = []
 const open = async () => {
   const db = await openAppDatabase()
@@ -36,23 +35,24 @@ describe('IndexedDB recipient repository', () => {
     vi.unstubAllGlobals()
   })
 
-  it('imports atomically once, retains legacy bytes, and never resurrects deletions', async () => {
+  it('imports selected records atomically and is idempotent while they exist', async () => {
     const first = await open()
     const second = await open()
     const [a, b] = await Promise.all([
-      initializeRecipients(first, legacy),
-      initializeRecipients(second, legacy),
+      importSelectedRecipients(first, [recipient]),
+      importSelectedRecipients(second, [recipient]),
     ])
     expect(a).toEqual([recipient])
     expect(b).toEqual([recipient])
     await deleteRecipient(first, recipient.id)
-    expect(await initializeRecipients(second, legacy)).toEqual([])
-    expect(legacy).toContain('Fiktiv GmbH')
+    expect(await listRecipients(second)).toEqual([])
   })
 
-  it('aborts malformed data and id collisions without partial imports or markers', async () => {
+  it('aborts invalid data and ID collisions without partial imports', async () => {
     const db = await open()
-    await expect(initializeRecipients(db, '{')).rejects.toMatchObject({
+    await expect(
+      importSelectedRecipients(db, [{ ...recipient, city: '' }]),
+    ).rejects.toMatchObject({
       code: 'invalid',
     })
     expect(await listRecipients(db)).toEqual([])
@@ -60,18 +60,22 @@ describe('IndexedDB recipient repository', () => {
       tx.objectStore('recipients').add({ ...recipient, street: 'Alt 2' })
       return () => undefined
     })
-    await expect(initializeRecipients(db, legacy)).rejects.toMatchObject({
+    await expect(
+      importSelectedRecipients(db, [
+        { ...recipient, id: 'new', name: 'Neue GmbH' },
+        recipient,
+      ]),
+    ).rejects.toMatchObject({
       code: 'collision',
     })
     expect(await listRecipients(db)).toMatchObject([{ street: 'Alt 2' }])
     await deleteRecipient(db, recipient.id)
-    expect(await initializeRecipients(db, legacy)).toEqual([recipient])
+    expect(await importSelectedRecipients(db, [recipient])).toEqual([recipient])
   })
 
   it('serializes competing writes and checks duplicates in the same transaction', async () => {
     const a = await open()
     const b = await open()
-    await initializeRecipients(a, null)
     const results = await Promise.allSettled([
       addRecipient(a, recipient),
       addRecipient(b, { ...recipient, id: 'two' }),

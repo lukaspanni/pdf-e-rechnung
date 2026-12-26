@@ -1,5 +1,4 @@
 import {
-  parseLegacyRecipients,
   parseRecipientRecords,
   recipientStorageKey,
   sameRecipient,
@@ -7,9 +6,12 @@ import {
 import type { Recipient } from './recipient-companies'
 import type { AppDatabase } from './database'
 
-const migrationKey = 'recipient-localstorage-v1-imported'
 export type RecipientStoreIssue =
-  'invalid' | 'duplicate' | 'collision' | 'legacy-unavailable'
+  | 'invalid'
+  | 'duplicate'
+  | 'collision'
+  | 'legacy-unavailable'
+  | 'legacy-changed'
 export class RecipientStoreError extends Error {
   constructor(readonly code: RecipientStoreIssue) {
     super('Recipient storage operation failed')
@@ -24,72 +26,54 @@ export function readLegacy(): string | null {
   }
 }
 
-export async function recipientMigrationComplete(
+/** Import only explicitly selected records. Existing records are never overwritten. */
+export async function importSelectedRecipients(
   db: AppDatabase,
-): Promise<boolean> {
-  const marker = await db.transaction(['metadata'], 'readonly', (tx) => {
-    const request = tx.objectStore('metadata').get(migrationKey)
-    return () => request.result
-  })
-  if (marker !== undefined && marker !== true)
-    throw new RecipientStoreError('invalid')
-  return marker === true
-}
-
-/** Legacy bytes are intentionally retained. Migration and marker commit together. */
-export async function initializeRecipients(
-  db: AppDatabase,
-  text: string | null,
+  selected: Array<Recipient>,
+  sourceStillCurrent: () => boolean = () => true,
 ): Promise<Array<Recipient>> {
-  const legacy = text === null ? [] : parseLegacyRecipients(text)
+  const legacy = parseRecipientRecords(selected)
+  if (!legacy || !legacy.length) throw new RecipientStoreError('invalid')
   let issue: RecipientStoreIssue | undefined
   try {
-    return await db.transaction(
-      ['metadata', 'recipients'],
-      'readwrite',
-      (tx) => {
-        const meta = tx.objectStore('metadata')
-        const store = tx.objectStore('recipients')
-        const marker = meta.get(migrationKey)
-        const all = store.getAll()
-        let result: Array<Recipient> = []
-        all.onsuccess = () => {
-          const current = parseRecipientRecords(all.result)
-          if (!current) {
-            issue = 'invalid'
+    return await db.transaction(['recipients'], 'readwrite', (tx) => {
+      const store = tx.objectStore('recipients')
+      const all = store.getAll()
+      let result: Array<Recipient> = []
+      all.onsuccess = () => {
+        try {
+          if (!sourceStillCurrent()) {
+            issue = 'legacy-changed'
             tx.abort()
             return
           }
-          result = current
-          // Requests are queued in order; marker is resolved before getAll.
-          if (marker.result === true) return
-          if (marker.result !== undefined) {
-            issue = 'invalid'
-            tx.abort()
-            return
-          }
-          if (!legacy) {
-            issue = 'invalid'
-            tx.abort()
-            return
-          }
-          for (const recipient of legacy) {
-            const sameId = result.find((item) => item.id === recipient.id)
-            if (sameId && !sameRecipient(sameId, recipient)) {
-              issue = 'collision'
-              tx.abort()
-              return
-            }
-            if (sameId || result.some((item) => sameRecipient(item, recipient)))
-              continue
-            store.add(recipient)
-            result.push(recipient)
-          }
-          meta.put(true, migrationKey)
+        } catch {
+          issue = 'legacy-changed'
+          tx.abort()
+          return
         }
-        return () => result
-      },
-    )
+        const current = parseRecipientRecords(all.result)
+        if (!current) {
+          issue = 'invalid'
+          tx.abort()
+          return
+        }
+        result = current
+        for (const recipient of legacy) {
+          const sameId = result.find((item) => item.id === recipient.id)
+          if (sameId && !sameRecipient(sameId, recipient)) {
+            issue = 'collision'
+            tx.abort()
+            return
+          }
+          if (sameId || result.some((item) => sameRecipient(item, recipient)))
+            continue
+          store.add(recipient)
+          result.push(recipient)
+        }
+      }
+      return () => result
+    })
   } catch (error) {
     if (issue) throw new RecipientStoreError(issue)
     throw error

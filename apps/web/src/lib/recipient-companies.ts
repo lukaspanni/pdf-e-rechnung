@@ -70,11 +70,11 @@ export function compareRecipients(
       (item) =>
         (Boolean(detected.name.trim()) &&
           comparable(item.name) === comparable(detected.name)) ||
-        (['postalCode', 'city'] as const).every(
+        (['street', 'postalCode', 'city'] as const).filter(
           (key) =>
             detected[key].trim() &&
             comparable(item[key]) === comparable(detected[key]),
-        ),
+        ).length >= 2,
     )
     .map((recipient) => {
       const differing: Array<RecipientKey> = []
