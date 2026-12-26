@@ -224,14 +224,16 @@ export function InvoicePayment({
         }
         multiline
       />
-      <PaymentClauses
-        draft={draft}
-        issueMessages={issueMessages}
-        selectField={selectField}
-        changeClauseValue={changeClauseValue}
-        changeAnchor={changeAnchor}
-        completeReview={completeReview}
-      />
+      <div className="grid gap-3 sm:col-span-2">
+        <PaymentClauses
+          draft={draft}
+          issueMessages={issueMessages}
+          selectField={selectField}
+          changeClauseValue={changeClauseValue}
+          changeAnchor={changeAnchor}
+          completeReview={completeReview}
+        />
+      </div>
       {(
         [
           ['discountAmountMinor', 'Skontobetrag'],

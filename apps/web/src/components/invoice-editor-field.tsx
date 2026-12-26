@@ -143,7 +143,7 @@ export function Field({
   )
   return (
     <div
-      className={`grid gap-1 text-xs font-medium text-stone-700 ${inline ? 'grid-cols-[minmax(8rem,0.9fr)_minmax(0,1.5fr)] items-center gap-x-3' : ''}`}
+      className={`grid min-w-0 gap-1 text-xs font-medium text-stone-700 ${inline ? 'grid-cols-[minmax(8rem,0.9fr)_minmax(0,1.5fr)] items-center gap-x-3' : ''}`}
     >
       <label htmlFor={id}>{label}</label>
       <span className="grid min-w-0 gap-1">

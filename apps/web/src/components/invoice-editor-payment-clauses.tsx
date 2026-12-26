@@ -48,7 +48,7 @@ export function PaymentClauses({
         )
         const summary = `${value.kind === 'relative' ? `${value.days} Kalendertage` : `bis ${value.date}`}${'percentBasisPoints' in value ? ` · ${trimDecimal(value.percentBasisPoints / 100)} % Skonto` : ''}`
         return (
-          <div key={path} className="grid gap-1 text-xs text-stone-700">
+          <div key={path} className="grid min-w-0 gap-1 text-xs text-stone-700">
             <span className="font-medium">{label}</span>
             <button
               id={fieldId(path)}
@@ -68,7 +68,7 @@ export function PaymentClauses({
                 <span className="text-red-700">{issueMessages.get(path)}</span>
               )}
             {value.kind === 'relative' ? (
-              <label>
+              <label className="grid min-w-0 gap-1">
                 Kalendertage
                 <DecimalInput
                   id={`${fieldId(path)}-days`}
@@ -86,7 +86,7 @@ export function PaymentClauses({
                 />
               </label>
             ) : (
-              <label>
+              <label className="grid min-w-0 gap-1">
                 Datum
                 <Input
                   id={`${fieldId(path)}-date`}
@@ -102,7 +102,7 @@ export function PaymentClauses({
               </label>
             )}
             {'percentBasisPoints' in value && (
-              <label>
+              <label className="grid min-w-0 gap-1">
                 Skontosatz in Prozent
                 <DecimalInput
                   id={`${fieldId(path)}-percent`}
@@ -126,32 +126,35 @@ export function PaymentClauses({
             )}
             {value.kind === 'relative' && (
               <>
-                <label htmlFor={`${fieldId(path)}-anchor`}>
-                  Beginn der {label}
-                </label>
-                <select
-                  id={`${fieldId(path)}-anchor`}
-                  name={`${fieldId(path)}-anchor`}
-                  value={value.anchor.kind}
-                  className="h-8 rounded-md border border-stone-300 bg-white px-2"
-                  onChange={(event) => {
-                    const selected = event.currentTarget.value
-                    if (
-                      selected === 'unknown' ||
-                      selected === 'invoice-date' ||
-                      selected === 'receipt-date' ||
-                      selected === 'other'
-                    )
-                      changeAnchor(kind, { kind: selected }, true)
-                  }}
+                <label
+                  htmlFor={`${fieldId(path)}-anchor`}
+                  className="grid min-w-0 gap-1"
                 >
-                  <option value="unknown">Unbekannt</option>
-                  <option value="invoice-date">Rechnungsdatum</option>
-                  <option value="receipt-date">Rechnungseingang</option>
-                  <option value="other">Anderes Ereignis</option>
-                </select>
+                  Beginn der {label}
+                  <select
+                    id={`${fieldId(path)}-anchor`}
+                    name={`${fieldId(path)}-anchor`}
+                    value={value.anchor.kind}
+                    className="h-8 w-full min-w-0 rounded-md border border-stone-300 bg-white px-2"
+                    onChange={(event) => {
+                      const selected = event.currentTarget.value
+                      if (
+                        selected === 'unknown' ||
+                        selected === 'invoice-date' ||
+                        selected === 'receipt-date' ||
+                        selected === 'other'
+                      )
+                        changeAnchor(kind, { kind: selected }, true)
+                    }}
+                  >
+                    <option value="unknown">Unbekannt</option>
+                    <option value="invoice-date">Rechnungsdatum</option>
+                    <option value="receipt-date">Rechnungseingang</option>
+                    <option value="other">Anderes Ereignis</option>
+                  </select>
+                </label>
                 {value.anchor.kind !== 'unknown' && (
-                  <label>
+                  <label className="grid min-w-0 gap-1">
                     Datum des Beginns
                     <Input
                       id={`${fieldId(path)}-anchor-date`}

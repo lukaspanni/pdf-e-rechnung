@@ -32,6 +32,44 @@ function ProfileEditor({ initial }: { initial: InvoiceDraft }) {
 }
 
 describe('payment review', () => {
+  it('stacks payment deadlines and aligns their controls with review fields', () => {
+    const initial = createInvoiceDraft()
+    initial.payment.terms = {
+      value: 'innerhalb 10 Tagen 2 % Skonto, ansonsten 30 Tage netto',
+      status: 'user-confirmed',
+    }
+    function Editor() {
+      const [draft, setDraft] = useState(() =>
+        refreshPaymentConditions(initial),
+      )
+      return <InvoiceEditor draft={draft} onChange={setDraft} />
+    }
+    render(<Editor />)
+
+    const discountDays = screen.getByLabelText('Skontofrist Kalendertage')
+    const netDays = screen.getByLabelText('Nettofälligkeit Kalendertage')
+    const deadlineGroup = discountDays.closest('div.grid.gap-1')
+    const deadlineLayout = deadlineGroup?.parentElement
+
+    expect(deadlineLayout).toHaveClass('grid', 'gap-3', 'sm:col-span-2')
+    expect(deadlineLayout).toContainElement(netDays)
+    expect(netDays.closest('div.grid.gap-1')?.parentElement).toBe(
+      deadlineLayout,
+    )
+
+    expect(screen.getByLabelText('Rechnungsnummer')).toHaveClass(
+      'w-full',
+      'min-w-0',
+    )
+    expect(screen.getByLabelText('Beginn der Skontofrist')).toHaveClass(
+      'w-full',
+      'min-w-0',
+    )
+    expect(
+      screen.getByLabelText('Beginn der Skontofrist').parentElement,
+    ).toHaveClass('grid', 'min-w-0')
+  })
+
   it.each(['formatted', 'legacy', 'previously released'] as const)(
     'blocks manual approval for an unchanged %s profile BIC and a different IBAN',
     (variant) => {
