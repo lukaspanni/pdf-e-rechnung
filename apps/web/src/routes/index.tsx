@@ -13,7 +13,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { SettingsDialog } from '@/components/settings-dialog'
 import { Onboarding } from '@/components/onboarding'
 import { eInvoiceGenerator } from '@/lib/configured-einvoice-generator'
-import { loadRecipients, saveRecipients } from '@/lib/recipient-companies'
+import { useRecipientDirectory } from '@/lib/use-recipient-directory'
 import {
   ResizableHandle,
   ResizablePanel,

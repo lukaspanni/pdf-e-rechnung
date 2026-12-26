@@ -1,11 +1,9 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { createInvoiceDraft } from '@app/invoice-core'
 import {
   compareRecipients,
-  loadRecipients,
-  recipientStorageKey,
+  parseLegacyRecipients,
   sameRecipient,
-  saveRecipients,
   validRecipient,
 } from './recipient-companies'
 import type { Recipient, RecipientKey } from './recipient-companies'
@@ -17,15 +15,6 @@ const recipient: Recipient = {
   postalCode: '12345',
   city: 'Musterstadt',
   countryCode: 'DE',
-}
-const storage = () => {
-  const data = new Map<string, string>()
-  return {
-    getItem: (key: string) => data.get(key) ?? null,
-    setItem: (key: string, value: string) => {
-      data.set(key, value)
-    },
-  }
 }
 const buyer = () => {
   const value = createInvoiceDraft().buyer
@@ -42,18 +31,16 @@ const buyer = () => {
 
 describe('recipient directory', () => {
   it('round trips normalized records and handles an empty directory', () => {
-    const target = storage()
-    expect(loadRecipients(target)).toEqual({ recipients: [], problem: null })
     expect(
-      saveRecipients(
-        [{ ...recipient, name: ' Fiktiv GmbH ', countryCode: 'de' }],
-        target,
+      parseLegacyRecipients(
+        JSON.stringify({
+          version: 1,
+          recipients: [
+            { ...recipient, name: ' Fiktiv GmbH ', countryCode: 'de' },
+          ],
+        }),
       ),
-    ).toBeNull()
-    expect(loadRecipients(target)).toEqual({
-      recipients: [recipient],
-      problem: null,
-    })
+    ).toEqual([recipient])
     expect(validRecipient({ ...recipient, city: ' ' })).toBe(false)
     expect(validRecipient({ ...recipient, countryCode: 'DEU' })).toBe(false)
     expect(validRecipient({ ...recipient, countryCode: '' })).toBe(true)
@@ -65,28 +52,7 @@ describe('recipient directory', () => {
     '{"version":1,"recipients":[{"name":"private"}]}',
     JSON.stringify({ version: 1, recipients: [recipient, recipient] }),
   ])('protects invalid stored bytes', (text) => {
-    const target = storage()
-    target.setItem(recipientStorageKey, text)
-    expect(loadRecipients(target).problem).not.toContain('private')
-    expect(saveRecipients([], target)).not.toBeNull()
-    expect(target.getItem(recipientStorageKey)).toBe(text)
-  })
-
-  it('reports inaccessible storage and full quota without leaking errors', () => {
-    const broken = {
-      getItem: () => {
-        throw new Error('private value')
-      },
-      setItem: vi.fn(),
-    }
-    expect(loadRecipients(broken).problem).not.toContain('private')
-    const full = {
-      getItem: () => null,
-      setItem: () => {
-        throw new Error('private value')
-      },
-    }
-    expect(saveRecipients([recipient], full)).not.toContain('private')
+    expect(parseLegacyRecipients(text)).toBeNull()
   })
 
   it('normalizes conservatively, compares branches separately and reports uncertainty', () => {
@@ -126,8 +92,8 @@ describe('recipient directory', () => {
           street: { status: 'missing' },
         },
         [recipient],
-      ),
-    ).toEqual([])
+      )[0]?.missing,
+    ).toEqual(['name', 'street'])
   })
 
   it.each([

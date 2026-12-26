@@ -37,7 +37,12 @@ export type RecipientDirectoryProps = {
   recipients: Array<Recipient>
   problem: string | null
   detectedBuyer: DraftParty | null
-  onChange: (recipients: Array<Recipient>) => void
+  busy: boolean
+  legacyPresent: boolean
+  legacyDeletable: boolean
+  onAdd: (recipient: Recipient) => Promise<boolean>
+  onDelete: (id: string) => Promise<boolean>
+  onDeleteLegacy: () => boolean
 }
 
 export function RecipientDirectory({
@@ -50,7 +55,9 @@ export function RecipientDirectory({
   directory: RecipientDirectoryProps
 }) {
   const [selectedId, setSelectedId] = useState('')
-  const [confirming, setConfirming] = useState<'save' | 'delete' | null>(null)
+  const [confirming, setConfirming] = useState<
+    'save' | 'delete' | 'legacy' | null
+  >(null)
   const [pendingValues, setPendingValues] = useState<RecipientValues | null>(
     null,
   )
@@ -67,21 +74,78 @@ export function RecipientDirectory({
     if (!selected) return
     applyUpdate((current) => {
       const next = structuredClone(current)
+      const identityChanged = recipientKeys.some(
+        (key) => (current.buyer[key].value ?? '') !== selected[key],
+      )
       for (const key of recipientKeys) {
         const field = next.buyer[key]
-        if (field.value === selected[key]) continue
+        const detected = directory.detectedBuyer?.[key]
+        const latestEvidence =
+          detected &&
+          (detected.status === 'extracted' ||
+            detected.status === 'uncertain') &&
+          detected.value !== undefined
+            ? {
+                value: detected.value,
+                ...(detected.source ? { source: detected.source } : {}),
+              }
+            : undefined
+        const evidence =
+          latestEvidence ??
+          field.competingEvidence ??
+          field.pdfEvidence ??
+          (field.extractedValue !== undefined
+            ? {
+                value: field.extractedValue,
+                ...(field.source ? { source: field.source } : {}),
+              }
+            : (field.status === 'extracted' || field.status === 'uncertain') &&
+                field.value !== undefined
+              ? {
+                  value: field.value,
+                  ...(field.source ? { source: field.source } : {}),
+                }
+              : undefined)
+        const newEvidence = Boolean(
+          field.competingEvidence &&
+          latestEvidence &&
+          JSON.stringify(latestEvidence) !==
+            JSON.stringify(field.competingEvidence),
+        )
+        if (
+          field.value === selected[key] &&
+          (!evidence || evidence.value === selected[key]) &&
+          !newEvidence
+        )
+          continue
         const edited = editDraftField(field, selected[key])
         if (
-          (field.status === 'extracted' || field.status === 'uncertain') &&
-          field.value !== undefined &&
-          !field.competingEvidence
+          field.competingEvidence &&
+          latestEvidence &&
+          newEvidence &&
+          !(field.competingEvidenceHistory ?? []).some(
+            (item) =>
+              JSON.stringify(item) === JSON.stringify(field.competingEvidence),
+          )
         ) {
-          edited.competingEvidence = {
-            value: field.value,
-            ...(field.source ? { source: field.source } : {}),
-          }
+          edited.competingEvidenceHistory = [
+            ...(field.competingEvidenceHistory ?? []),
+            field.competingEvidence,
+          ]
+        }
+        if (evidence && (evidence.value !== selected[key] || newEvidence)) {
+          edited.competingEvidence = evidence
+        } else if (field.status === 'user-confirmed' && !evidence) {
+          edited.reviewRequired = true
         }
         next.buyer[key] = edited
+      }
+      if (identityChanged && next.buyer.vatId?.value) {
+        next.buyer.vatId = {
+          ...next.buyer.vatId,
+          status: 'user-edited',
+          reviewRequired: true,
+        }
       }
       return next
     })
@@ -114,6 +178,7 @@ export function RecipientDirectory({
       <select
         id="recipient-directory"
         name="recipient-directory"
+        disabled={directory.busy}
         className="h-8 w-full rounded-md border border-stone-300 bg-white px-2"
         value={selected ? selectedId : ''}
         onChange={(event) => {
@@ -134,7 +199,7 @@ export function RecipientDirectory({
           type="button"
           size="sm"
           variant="outline"
-          disabled={!selected}
+          disabled={!selected || directory.busy}
           onClick={apply}
         >
           Auswahl übernehmen
@@ -143,12 +208,18 @@ export function RecipientDirectory({
           type="button"
           size="sm"
           variant="outline"
-          disabled={!selected}
+          disabled={!selected || directory.busy}
           onClick={() => setConfirming('delete')}
         >
           Auswahl löschen
         </Button>
-        <Button type="button" size="sm" variant="outline" onClick={save}>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={directory.busy}
+          onClick={save}
+        >
           Empfänger speichern
         </Button>
       </div>
@@ -175,22 +246,29 @@ export function RecipientDirectory({
           <Button
             type="button"
             size="sm"
+            disabled={directory.busy}
             onClick={() => {
-              if (
-                directory.recipients.some((recipient) =>
-                  sameRecipient(recipient, pendingValues),
-                )
-              ) {
-                setMessage('Dieser Empfänger ist bereits gespeichert.')
+              void (async () => {
+                if (
+                  directory.recipients.some((recipient) =>
+                    sameRecipient(recipient, pendingValues),
+                  )
+                ) {
+                  setMessage('Dieser Empfänger ist bereits gespeichert.')
+                  setConfirming(null)
+                  return
+                }
+                const added = await directory.onAdd({
+                  id: crypto.randomUUID(),
+                  ...pendingValues,
+                })
                 setConfirming(null)
-                return
-              }
-              directory.onChange([
-                ...directory.recipients,
-                { id: crypto.randomUUID(), ...pendingValues },
-              ])
-              setConfirming(null)
-              setMessage('Empfänger zum Verzeichnis hinzugefügt.')
+                setMessage(
+                  added
+                    ? 'Empfänger zum Verzeichnis hinzugefügt.'
+                    : 'Dieser Empfänger ist bereits gespeichert.',
+                )
+              })()
             }}
           >
             Speichern bestätigen
@@ -214,15 +292,15 @@ export function RecipientDirectory({
           <Button
             type="button"
             size="sm"
+            disabled={directory.busy}
             onClick={() => {
-              directory.onChange(
-                directory.recipients.filter(
-                  (recipient) => recipient.id !== selected.id,
-                ),
-              )
-              setSelectedId('')
-              setConfirming(null)
-              setMessage('Empfänger aus dem Verzeichnis entfernt.')
+              void (async () => {
+                const removed = await directory.onDelete(selected.id)
+                if (!removed) return
+                setSelectedId('')
+                setConfirming(null)
+                setMessage('Empfänger aus dem Verzeichnis entfernt.')
+              })()
             }}
           >
             Löschen bestätigen
@@ -235,6 +313,59 @@ export function RecipientDirectory({
           >
             Abbrechen
           </Button>
+        </div>
+      )}
+      {directory.legacyPresent && (
+        <div>
+          <p>
+            Eine alte localStorage-Kopie bleibt erhalten und wird durch das
+            Löschen einzelner Einträge nicht entfernt. Ältere App-Fenster
+            schließen, bevor die Kopie gelöscht wird.
+          </p>
+          {!directory.legacyDeletable ? (
+            <p>
+              Die alte Kopie bleibt erhalten, bis der Import erfolgreich
+              abgeschlossen ist.
+            </p>
+          ) : confirming === 'legacy' ? (
+            <div>
+              <p>
+                Alte Kopie unwiderruflich löschen? Änderungen aus älteren
+                App-Fenstern könnten nicht importiert sein.
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                disabled={directory.busy}
+                onClick={() => {
+                  if (directory.onDeleteLegacy()) {
+                    setConfirming(null)
+                    setMessage('Alte Kopie gelöscht.')
+                  }
+                }}
+              >
+                Alte Kopie löschen bestätigen
+              </Button>{' '}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setConfirming(null)}
+              >
+                Abbrechen
+              </Button>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={directory.busy}
+              onClick={() => setConfirming('legacy')}
+            >
+              Alte Kopie löschen
+            </Button>
+          )}
         </div>
       )}
       {message && <p role="status">{message}</p>}
@@ -277,14 +408,15 @@ export function RecipientDirectory({
         </p>
       </div>
       <p>
-        Das Verzeichnis liegt unverschlüsselt im Browser bzw. Desktop-Profil und
-        ist für Personen mit Zugriff auf dasselbe Profil sowie für Code
-        derselben Website lesbar. Keine Synchronisierung; privates Surfen oder
-        Löschen der Browserdaten kann es entfernen. Einträge können hier
-        gelöscht werden. Beim Export werden übernommene Rechnungsdaten zusammen
-        mit der PDF verarbeitet: im Browser durch den konfigurierten Dienst, der
-        extern sein kann, in der Desktop-App lokal. In mehreren Fenstern gilt
-        die letzte Speicherung.
+        Das Verzeichnis liegt unverschlüsselt in der IndexedDB des Browser- bzw.
+        Desktop-Profils und ist für Personen mit Zugriff auf dasselbe Profil
+        sowie für Code derselben Website lesbar. Keine Synchronisierung;
+        privates Surfen oder Löschen der Browserdaten kann es entfernen.
+        Einträge können hier gelöscht werden. Beim Export werden übernommene
+        Rechnungsdaten zusammen mit der PDF verarbeitet: im Browser durch den
+        konfigurierten Dienst, der extern sein kann, in der Desktop-App lokal.
+        Andere Fenster aktualisieren sich nach Änderungen oder beim erneuten
+        Aktivieren.
       </p>
     </div>
   )

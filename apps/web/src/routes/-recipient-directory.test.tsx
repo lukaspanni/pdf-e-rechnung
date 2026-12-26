@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect } from 'react'
+import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createInvoiceDraft } from '@app/invoice-core'
 import { runInvoiceExtraction } from '@app/invoice-extraction'
@@ -64,6 +65,7 @@ const extraction = async (street: string) => {
 
 describe('recipient PDF detection lifecycle', () => {
   beforeEach(() => {
+    vi.stubGlobal('indexedDB', new IDBFactory())
     const values = new Map<string, string>()
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => values.get(key) ?? null,
