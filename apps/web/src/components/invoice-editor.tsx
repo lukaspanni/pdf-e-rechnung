@@ -23,6 +23,7 @@ import { InvoicePayment } from './invoice-editor-payment'
 import type { CompletedReview } from './invoice-editor-review'
 import type { PdfViewerController } from '@/lib/pdf-source'
 import type { DraftField, InvoiceDraft, SellerProfile } from '@app/invoice-core'
+import { Button } from '@/components/ui/button'
 import { buildReviewQueue } from '@/lib/review'
 
 type Props = {
@@ -52,6 +53,8 @@ function remapLinePath(
 }
 
 const text = (value: string) => value
+const emptyDate = (value: string | undefined) =>
+  value === undefined || value === ''
 
 export function InvoiceEditor({
   draft,
@@ -176,6 +179,16 @@ export function InvoiceEditor({
         : next
     })
   }
+  const copyInvoiceDate = (target: 'deliveryDate' | 'dueDate') =>
+    applyUpdate((current) => {
+      if (!emptyDate(current[target].value)) return current
+      const issueDate = reviewedInvoiceDate(current.issueDate)
+      if (!issueDate) return current
+      const next = structuredClone(current)
+      next[target] = editDraftField(next[target], issueDate)
+      if (target === 'dueDate') delete next.payment.derivedDueDate
+      return next
+    })
   const completeReview = (path: string) => {
     const clause =
       path === 'payment.conditions.discount'
@@ -298,16 +311,48 @@ export function InvoiceEditor({
           {...bind('issueDate', draft.issueDate)}
           onChange={(v) => update('issueDate', v)}
         />
-        <Field
-          label="Liefer-/Leistungsdatum"
-          {...bind('deliveryDate', draft.deliveryDate)}
-          onChange={(v) => update('deliveryDate', v)}
-        />
-        <Field
-          label="Fällig am"
-          {...bind('dueDate', draft.dueDate)}
-          onChange={(v) => update('dueDate', v)}
-        />
+        <div className="grid gap-2">
+          <Field
+            label="Liefer-/Leistungsdatum"
+            {...bind('deliveryDate', draft.deliveryDate)}
+            onChange={(v) => update('deliveryDate', v)}
+          />
+          {reviewedInvoiceDate(draft.issueDate) &&
+            emptyDate(draft.deliveryDate.value) && (
+              <Button
+                id="invoice-deliveryDate-copy-issue-date"
+                name="invoice-deliveryDate-copy-issue-date"
+                type="button"
+                size="sm"
+                variant="outline"
+                className="justify-self-start whitespace-normal text-left"
+                onClick={() => copyInvoiceDate('deliveryDate')}
+              >
+                Rechnungsdatum als Leistungsdatum übernehmen
+              </Button>
+            )}
+        </div>
+        <div className="grid gap-2">
+          <Field
+            label="Fällig am"
+            {...bind('dueDate', draft.dueDate)}
+            onChange={(v) => update('dueDate', v)}
+          />
+          {reviewedInvoiceDate(draft.issueDate) &&
+            emptyDate(draft.dueDate.value) && (
+              <Button
+                id="invoice-dueDate-copy-issue-date"
+                name="invoice-dueDate-copy-issue-date"
+                type="button"
+                size="sm"
+                variant="outline"
+                className="justify-self-start whitespace-normal text-left"
+                onClick={() => copyInvoiceDate('dueDate')}
+              >
+                Rechnungsdatum als Fälligkeit übernehmen
+              </Button>
+            )}
+        </div>
         <Field
           label="Währung"
           {...bind('currency', draft.currency)}
