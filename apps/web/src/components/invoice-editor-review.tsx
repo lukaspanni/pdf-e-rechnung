@@ -6,6 +6,7 @@ import {
   Square,
 } from 'lucide-react'
 import { fieldId } from './invoice-editor-field'
+import { focusReviewTarget } from './invoice-editor-focus'
 import { draftFieldLocation } from './invoice-editor-path'
 import type { InvoiceDraft } from '@app/invoice-core'
 import type { ReviewIssue } from '@/lib/review'
@@ -113,12 +114,12 @@ export function InvoiceReview({
     const duplicate = /^duplicatePageProposals\.(\d+)$/.exec(path)
     if (duplicate) {
       const proposal = draft.duplicatePageProposals?.[Number(duplicate[1])]
-      if (proposal)
-        document
-          .getElementById(
-            `invoice-copy-${proposal.originalPage}-${proposal.copyPage}-collapse`,
-          )
-          ?.focus()
+      if (proposal) {
+        const target = document.getElementById(
+          `invoice-copy-${proposal.originalPage}-${proposal.copyPage}-collapse`,
+        )
+        if (target instanceof HTMLElement) focusReviewTarget(target)
+      }
       return
     }
     const id =
@@ -135,65 +136,70 @@ export function InvoiceReview({
                 : path === 'payment'
                   ? fieldId('payment.iban')
                   : fieldId(path)
-    document.getElementById(id)?.focus()
+    const target = document.getElementById(id)
+    if (target instanceof HTMLElement) focusReviewTarget(target)
   }
   return (
-    <div
-      id="invoice-review-global"
-      tabIndex={-1}
-      className="sticky top-0 z-20 border-b border-stone-300 bg-stone-50"
-    >
-      <div className="px-4 py-3">
-        <p className="text-sm font-semibold">Rechnungsdaten</p>
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <Button
-            id="invoice-review-previous"
-            name="invoice-review-previous"
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={!reviewQueue.length}
-            onClick={() => moveReview(-1)}
-          >
-            <ChevronLeft /> Vorheriger Prüfpunkt
-          </Button>
-          <Button
-            id="invoice-review-next"
-            name="invoice-review-next"
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={!reviewQueue.length}
-            onClick={() => moveReview(1)}
-          >
-            Nächster Prüfpunkt <ChevronRight />
-          </Button>
-          <span className="ml-auto text-xs text-stone-600">
-            {reviewQueue.length
-              ? `${reviewQueue.length} noch zu prüfen`
-              : canGenerate
-                ? '0 noch zu prüfen'
-                : 'Export derzeit nicht möglich'}
-          </span>
-        </div>
-        <div className="mt-2 flex justify-end border-t border-stone-200 pt-2">
-          <Button
-            id="invoice-generate-zugferd"
-            name="invoice-generate-zugferd"
-            type="button"
-            size="sm"
-            disabled={!canGenerate || generating}
-            onClick={onGenerate}
-          >
-            <Download />
-            {generating ? 'Rechnung wird erstellt …' : 'ZUGFeRD herunterladen'}
-          </Button>
+    <>
+      <div
+        id="invoice-review-global"
+        tabIndex={-1}
+        className="sticky top-0 z-20 border-b border-stone-300 bg-stone-50"
+      >
+        <div className="px-4 py-3">
+          <p className="text-sm font-semibold">Rechnungsdaten</p>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <Button
+              id="invoice-review-previous"
+              name="invoice-review-previous"
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!reviewQueue.length}
+              onClick={() => moveReview(-1)}
+            >
+              <ChevronLeft /> Vorheriger Prüfpunkt
+            </Button>
+            <Button
+              id="invoice-review-next"
+              name="invoice-review-next"
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!reviewQueue.length}
+              onClick={() => moveReview(1)}
+            >
+              Nächster Prüfpunkt <ChevronRight />
+            </Button>
+            <span className="ml-auto text-xs text-stone-600">
+              {reviewQueue.length
+                ? `${reviewQueue.length} noch zu prüfen`
+                : canGenerate
+                  ? '0 noch zu prüfen'
+                  : 'Export derzeit nicht möglich'}
+            </span>
+          </div>
+          <div className="mt-2 flex justify-end border-t border-stone-200 pt-2">
+            <Button
+              id="invoice-generate-zugferd"
+              name="invoice-generate-zugferd"
+              type="button"
+              size="sm"
+              disabled={!canGenerate || generating}
+              onClick={onGenerate}
+            >
+              <Download />
+              {generating
+                ? 'Rechnung wird erstellt …'
+                : 'ZUGFeRD herunterladen'}
+            </Button>
+          </div>
         </div>
       </div>
       {reviewItems.length > 0 && (
         <section
           aria-label="Prüfcheckliste"
-          className="border-t border-stone-300 bg-white px-4 py-2"
+          className="border-b border-stone-300 bg-white px-4 py-2"
         >
           <h2 className="text-sm font-semibold">Prüfpunkte</h2>
           <ul className="mt-1 max-h-24 space-y-0.5 overflow-y-auto pr-1">
@@ -256,6 +262,6 @@ export function InvoiceReview({
           </ul>
         </section>
       )}
-    </div>
+    </>
   )
 }
