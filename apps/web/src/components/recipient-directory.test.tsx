@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   confirmDraftField,
   createInvoiceDraft,
+  editDraftField,
   verifyInvoiceDraft,
 } from '@app/invoice-core'
 import { RecipientDirectory } from './recipient-directory'
@@ -270,6 +271,70 @@ describe('recipient directory controls', () => {
       )
     },
   )
+
+  it.each(['name', 'street', 'postalCode', 'city', 'countryCode'] as const)(
+    'requires renewed review when applying over a manual %s correction',
+    async (key) => {
+      const user = userEvent.setup()
+      const draft = createInvoiceDraft()
+      const extracted = {
+        value: record[key],
+        status: 'extracted' as const,
+        source: { page: 1, sourceText: record[key], sourceItemIds: [key] },
+      }
+      const detectedBuyer = { ...draft.buyer, [key]: extracted }
+      draft.buyer[key] = editDraftField(extracted, 'Manuell korrigiert')
+      const onUpdate = vi.fn()
+      render(
+        <Editor
+          initial={draft}
+          onUpdate={onUpdate}
+          detectedBuyer={detectedBuyer}
+        />,
+      )
+      await user.selectOptions(
+        screen.getByLabelText('Gespeicherter Empfänger'),
+        'one',
+      )
+      await user.click(
+        screen.getByRole('button', { name: 'Auswahl übernehmen' }),
+      )
+      const next = onUpdate.mock.lastCall?.[0] as InvoiceDraft
+      expect(next.buyer[key]).toMatchObject({
+        value: record[key],
+        status: 'user-edited',
+        reviewRequired: true,
+        extractedValue: record[key],
+        source: extracted.source,
+      })
+      expect(next.buyer[key].competingEvidence).toBeUndefined()
+      expect(() => verifyInvoiceDraft(next)).toThrow(
+        'Angaben müssen erneut geprüft werden.',
+      )
+      expect(confirmDraftField(next.buyer[key])).not.toHaveProperty(
+        'reviewRequired',
+      )
+    },
+  )
+
+  it('does not re-review an unchanged manual value when its PDF evidence agrees', async () => {
+    const user = userEvent.setup()
+    const draft = createInvoiceDraft()
+    draft.buyer.name = {
+      value: record.name,
+      extractedValue: record.name,
+      status: 'user-edited',
+    }
+    const onUpdate = vi.fn()
+    render(<Editor initial={draft} onUpdate={onUpdate} />)
+    await user.selectOptions(
+      screen.getByLabelText('Gespeicherter Empfänger'),
+      'one',
+    )
+    await user.click(screen.getByRole('button', { name: 'Auswahl übernehmen' }))
+    const next = onUpdate.mock.lastCall?.[0] as InvoiceDraft
+    expect(next.buyer.name).toEqual(draft.buyer.name)
+  })
 
   it('retains unresolved competing evidence when a later detection differs', async () => {
     const user = userEvent.setup()
