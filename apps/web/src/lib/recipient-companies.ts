@@ -12,11 +12,6 @@ export type RecipientKey = (typeof recipientKeys)[number]
 export type RecipientValues = Record<RecipientKey, string>
 export type Recipient = RecipientValues & { id: string }
 
-const storageProblem =
-  'Das Empfängerverzeichnis ist nicht dauerhaft verfügbar. Änderungen gelten nur in diesem Fenster.'
-const invalidProblem =
-  'Das gespeicherte Empfängerverzeichnis ist beschädigt oder hat eine unbekannte Version und wird nicht überschrieben.'
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -75,7 +70,7 @@ export function compareRecipients(
       (item) =>
         (Boolean(detected.name.trim()) &&
           comparable(item.name) === comparable(detected.name)) ||
-        (['street', 'postalCode', 'city'] as const).every(
+        (['postalCode', 'city'] as const).every(
           (key) =>
             detected[key].trim() &&
             comparable(item[key]) === comparable(detected[key]),
@@ -103,7 +98,7 @@ export function compareRecipients(
     })
 }
 
-function parseDirectory(text: string): Array<Recipient> | null {
+export function parseLegacyRecipients(text: string): Array<Recipient> | null {
   try {
     const parsed: unknown = JSON.parse(text)
     if (
@@ -115,87 +110,48 @@ function parseDirectory(text: string): Array<Recipient> | null {
       !Array.isArray(parsed['recipients'])
     )
       return null
-    const recipients: Array<Recipient> = []
-    for (const value of parsed['recipients'] as Array<unknown>) {
-      if (
-        !isRecord(value) ||
-        Object.keys(value).some(
-          (key) => !['id', ...recipientKeys].includes(key),
-        ) ||
-        typeof value['id'] !== 'string' ||
-        !value['id'].trim() ||
-        recipientKeys.some((key) => typeof value[key] !== 'string')
-      )
-        return null
-      const { id, name, street, postalCode, city, countryCode } = value
-      if (
-        typeof name !== 'string' ||
-        typeof street !== 'string' ||
-        typeof postalCode !== 'string' ||
-        typeof city !== 'string' ||
-        typeof countryCode !== 'string'
-      )
-        return null
-      const recipient = {
-        id: id.trim(),
-        ...normalizeRecipient({ name, street, postalCode, city, countryCode }),
-      }
-      if (
-        !validRecipient(recipient) ||
-        recipients.some(
-          (item) => item.id === recipient.id || sameRecipient(item, recipient),
-        )
-      )
-        return null
-      recipients.push(recipient)
+    return parseRecipientRecords(parsed['recipients'])
+  } catch {
+    return null
+  }
+}
+
+export function parseRecipientRecords(
+  values: Array<unknown>,
+): Array<Recipient> | null {
+  const recipients: Array<Recipient> = []
+  for (const value of values) {
+    if (
+      !isRecord(value) ||
+      Object.keys(value).some(
+        (key) => !['id', ...recipientKeys].includes(key),
+      ) ||
+      typeof value['id'] !== 'string' ||
+      !value['id'].trim() ||
+      recipientKeys.some((key) => typeof value[key] !== 'string')
+    )
+      return null
+    const { id, name, street, postalCode, city, countryCode } = value
+    if (
+      typeof name !== 'string' ||
+      typeof street !== 'string' ||
+      typeof postalCode !== 'string' ||
+      typeof city !== 'string' ||
+      typeof countryCode !== 'string'
+    )
+      return null
+    const recipient = {
+      id: id.trim(),
+      ...normalizeRecipient({ name, street, postalCode, city, countryCode }),
     }
-    return recipients
-  } catch {
-    return null
+    if (
+      !validRecipient(recipient) ||
+      recipients.some(
+        (item) => item.id === recipient.id || sameRecipient(item, recipient),
+      )
+    )
+      return null
+    recipients.push(recipient)
   }
-}
-
-export type DirectoryState = {
-  recipients: Array<Recipient>
-  problem: string | null
-}
-
-export function loadRecipients(
-  storage?: Pick<Storage, 'getItem'>,
-): DirectoryState {
-  try {
-    const target =
-      storage ??
-      (typeof localStorage === 'undefined' ? undefined : localStorage)
-    if (!target) return { recipients: [], problem: storageProblem }
-    const text = target.getItem(recipientStorageKey)
-    if (text === null) return { recipients: [], problem: null }
-    const recipients = parseDirectory(text)
-    return recipients
-      ? { recipients, problem: null }
-      : { recipients: [], problem: invalidProblem }
-  } catch {
-    return { recipients: [], problem: storageProblem }
-  }
-}
-
-export function saveRecipients(
-  recipients: Array<Recipient>,
-  storage?: Pick<Storage, 'getItem' | 'setItem'>,
-): string | null {
-  try {
-    const target =
-      storage ??
-      (typeof localStorage === 'undefined' ? undefined : localStorage)
-    if (!target) return storageProblem
-    const existing = target.getItem(recipientStorageKey)
-    if (existing !== null && !parseDirectory(existing)) return invalidProblem
-    const text = JSON.stringify({ version: 1, recipients })
-    if (!parseDirectory(text))
-      return 'Das Empfängerverzeichnis ist ungültig und wurde nicht gespeichert.'
-    target.setItem(recipientStorageKey, text)
-    return null
-  } catch {
-    return storageProblem
-  }
+  return recipients
 }

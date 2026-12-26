@@ -34,7 +34,7 @@ import {
   reconcileInvoiceDefaults,
 } from '@/lib/invoice-defaults'
 import { eInvoiceGenerator } from '@/lib/configured-einvoice-generator'
-import { loadRecipients, saveRecipients } from '@/lib/recipient-companies'
+import { useRecipientDirectory } from '@/lib/use-recipient-directory'
 import {
   ResizableHandle,
   ResizablePanel,
@@ -58,7 +58,7 @@ export function Home({
   const [viewerAttempt, setViewerAttempt] = useState(0)
   const [exporting, setExporting] = useState(false)
   const [draft, setDraft] = useState<InvoiceDraft | null>(null)
-  const [directory, setDirectory] = useState(loadRecipients)
+  const directory = useRecipientDirectory()
   const [detectedBuyer, setDetectedBuyer] = useState<DraftParty | null>(null)
   const [initialSettings] = useState(loadExtractionSettingsState)
   const [settings, setSettings] = useState<ExtractionSettings>(
@@ -102,7 +102,9 @@ export function Home({
         return (
           !['extracted', 'uncertain', 'profile-suggested'].includes(
             field.status,
-          ) && !('competingEvidence' in value && value.competingEvidence)
+          ) &&
+          !('competingEvidence' in value && value.competingEvidence) &&
+          !('reviewRequired' in value && value.reviewRequired)
         )
       }
       return Object.values(value).every(reviewComplete)
@@ -481,11 +483,12 @@ export function Home({
                               recipients: directory.recipients,
                               problem: directory.problem,
                               detectedBuyer,
-                              onChange: (recipients) =>
-                                setDirectory({
-                                  recipients,
-                                  problem: saveRecipients(recipients),
-                                }),
+                              busy: directory.busy,
+                              legacyPresent: directory.legacyPresent,
+                              legacyDeletable: directory.legacyDeletable,
+                              onAdd: directory.add,
+                              onDelete: directory.remove,
+                              onDeleteLegacy: directory.removeLegacy,
                             }}
                             viewerController={viewerRef.current}
                             canGenerate={Boolean(verifiedInvoice)}

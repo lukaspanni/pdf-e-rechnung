@@ -49,6 +49,7 @@
     "@types/react-dom": "catalog:",
     "@vitejs/plugin-react": "catalog:",
     "eslint": "catalog:",
+    "fake-indexeddb": "^6.2.9",
     "jsdom": "^30.1.0",
     "prettier": "catalog:",
     "tailwindcss": "^4.3.3",

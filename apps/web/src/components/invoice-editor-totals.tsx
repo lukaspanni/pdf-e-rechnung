@@ -184,16 +184,6 @@ export function InvoiceTotals({
                   )}
               </>
             )}
-            {zeroCategory === 'AE' && (
-              <Field
-                label="Umsatzsteuer-ID des Empfängers"
-                {...bind(
-                  'buyer.vatId',
-                  draft.buyer.vatId ?? { status: 'missing' },
-                )}
-                onChange={(value) => update('buyer.vatId', value)}
-              />
-            )}
             <Button
               id="invoice-zero-vat-review-confirm"
               name="invoice-zero-vat-review-confirm"

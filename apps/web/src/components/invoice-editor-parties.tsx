@@ -195,6 +195,16 @@ export function InvoiceParties({
           onChange={(v) => update('buyer.countryCode', v)}
           inline
         />
+        <Field
+          label="Umsatzsteuer-ID des Empfängers"
+          {...bind('buyer.vatId', draft.buyer.vatId ?? { status: 'missing' })}
+          onChange={(v) => update('buyer.vatId', v)}
+          inline
+        />
+        <p className="text-xs font-normal text-stone-700">
+          Die Umsatzsteuer-ID des Empfängers wird nur bei Reverse Charge
+          exportiert.
+        </p>
       </Section>
     </>
   )
