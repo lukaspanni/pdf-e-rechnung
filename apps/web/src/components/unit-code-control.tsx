@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { unitCodeListHref, unitCodeOptions } from './unit-code-options'
 import { Input } from '@/components/ui/input'
 
@@ -35,18 +35,15 @@ export function UnitCodeControl({
   const selectedUnitCode =
     unitCodeOptions.find((option) => option.code === value) ?? null
   const hasExistingCustomCode = Boolean(value && !selectedUnitCode)
-  const [customUnitCodeSelected, setCustomUnitCodeSelected] = useState(false)
+  const [customUnitCodeSelected, setCustomUnitCodeSelected] = useState(
+    hasExistingCustomCode,
+  )
 
-  useEffect(() => {
-    if (selectedUnitCode) setCustomUnitCodeSelected(false)
-  }, [selectedUnitCode])
-
-  const showCustomUnitCode =
-    !selectedUnitCode && (hasExistingCustomCode || customUnitCodeSelected)
-  const selectValue = selectedUnitCode
-    ? selectedUnitCode.code
-    : showCustomUnitCode
-      ? customUnitCodeOption
+  const showCustomUnitCode = customUnitCodeSelected || hasExistingCustomCode
+  const selectValue = showCustomUnitCode
+    ? customUnitCodeOption
+    : selectedUnitCode
+      ? selectedUnitCode.code
       : allowNone && !value
         ? noStandardUnitOption
         : ''
@@ -100,7 +97,10 @@ export function UnitCodeControl({
             type="text"
             value={value}
             onFocus={onFocus}
-            onChange={(event) => onChange(event.target.value)}
+            onChange={(event) => {
+              setCustomUnitCodeSelected(true)
+              onChange(event.target.value)
+            }}
             className={className}
           />
           <span className="font-normal text-stone-500">

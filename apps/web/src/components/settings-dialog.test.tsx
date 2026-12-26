@@ -81,6 +81,94 @@ describe('SettingsDialog', () => {
     )
   })
 
+  it('keeps custom mode while clearing and replacing an existing code', async () => {
+    const onSave = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <SettingsDialog
+        settings={{
+          invoiceNumberPatterns: [],
+          lineDefaults: { unitCode: 'ZZZ', vatRateBasisPoints: 700 },
+        }}
+        onSave={onSave}
+      />,
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    const custom = screen.getByLabelText('Einheit (Code) – eigener Code')
+    await user.clear(custom)
+    expect(custom).toBeInTheDocument()
+    expect(custom).toHaveFocus()
+    expect(custom).toHaveValue('')
+    await user.type(custom, 'KWH')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        lineDefaults: { unitCode: 'KWH', vatRateBasisPoints: 700 },
+      }),
+    )
+  })
+
+  it('keeps custom mode through a preset prefix and saves the full code', async () => {
+    const onSave = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <SettingsDialog
+        settings={{ invoiceNumberPatterns: [] }}
+        onSave={onSave}
+      />,
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    const unit = screen.getByLabelText('Einheit (Code)')
+    await user.selectOptions(unit, '__custom_unit_code__')
+    const custom = screen.getByLabelText('Einheit (Code) – eigener Code')
+    await user.type(custom, 'EA')
+    expect(custom).toBeInTheDocument()
+    expect(custom).toHaveFocus()
+    expect(unit).toHaveValue('__custom_unit_code__')
+    await user.type(custom, 'M')
+    expect(custom).toHaveValue('EAM')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        lineDefaults: { unitCode: 'EAM', vatRateBasisPoints: 1900 },
+      }),
+    )
+  })
+
+  it('leaves custom mode when Kein Standard is selected', async () => {
+    const onSave = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <SettingsDialog
+        settings={{
+          invoiceNumberPatterns: [],
+          lineDefaults: { unitCode: 'ZZZ', vatRateBasisPoints: 700 },
+        }}
+        onSave={onSave}
+      />,
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    await user.selectOptions(
+      screen.getByLabelText('Einheit (Code)'),
+      '__no_standard_unit__',
+    )
+    expect(
+      screen.queryByLabelText('Einheit (Code) – eigener Code'),
+    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        lineDefaults: { unitCode: null, vatRateBasisPoints: 700 },
+      }),
+    )
+  })
+
   it('displays and saves VAT defaults with a decimal comma', async () => {
     const onSave = vi.fn()
     const user = userEvent.setup()
