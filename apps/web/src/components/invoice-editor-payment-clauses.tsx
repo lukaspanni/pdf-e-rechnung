@@ -1,6 +1,10 @@
 import { paymentAnchorIssue, reviewedInvoiceDate } from '@app/invoice-core'
 import { fieldId, trimDecimal } from './invoice-editor-field'
-import type { InvoiceDraft, PaymentConditions } from '@app/invoice-core'
+import type {
+  DraftField,
+  InvoiceDraft,
+  PaymentConditions,
+} from '@app/invoice-core'
 import type { SelectInvoiceField } from './invoice-editor-types'
 import { fieldNeedsReview } from '@/lib/review'
 import { Button } from '@/components/ui/button'
@@ -11,6 +15,11 @@ type Anchor = Extract<
   NonNullable<PaymentConditions['net']>,
   { kind: 'relative' }
 >['anchor']
+
+const reviewed = (field: DraftField<unknown>) =>
+  (field.status === 'user-confirmed' || field.status === 'user-edited') &&
+  !field.competingEvidence
+
 export function PaymentClauses({
   draft,
   issueMessages,
@@ -46,6 +55,20 @@ export function PaymentClauses({
           value,
           reviewedInvoiceDate(draft.issueDate),
         )
+        const nextNetStep =
+          kind !== 'net' || value.kind !== 'relative'
+            ? undefined
+            : value.anchor.kind === 'unknown'
+              ? 'anchor'
+              : anchorProblem
+                ? value.anchor.kind === 'invoice-date'
+                  ? 'invoice-date'
+                  : 'anchor-date'
+                : !reviewed(draft.payment.terms)
+                  ? 'terms'
+                  : !reviewed(field)
+                    ? 'clause'
+                    : undefined
         const summary = `${value.kind === 'relative' ? `${value.days} Kalendertage` : `bis ${value.date}`}${'percentBasisPoints' in value ? ` · ${trimDecimal(value.percentBasisPoints / 100)} % Skonto` : ''}`
         return (
           <div key={path} className="grid min-w-0 gap-1 text-xs text-stone-700">
@@ -153,6 +176,27 @@ export function PaymentClauses({
                     <option value="other">Anderes Ereignis</option>
                   </select>
                 </label>
+                {nextNetStep === 'anchor' && (
+                  <div className="grid gap-1 rounded-md border border-stone-200 bg-stone-50 p-2">
+                    <span>
+                      Fristbeginn nicht erkannt. Wählen Sie ausdrücklich, ab
+                      welchem Datum gerechnet wird.
+                    </span>
+                    <Button
+                      id={`${fieldId(path)}-choose-invoice-date`}
+                      name={`${fieldId(path)}-choose-invoice-date`}
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="justify-self-start whitespace-normal text-left"
+                      onClick={() =>
+                        changeAnchor('net', { kind: 'invoice-date' }, true)
+                      }
+                    >
+                      Rechnungsdatum als Fristbeginn wählen
+                    </Button>
+                  </div>
+                )}
                 {value.anchor.kind !== 'unknown' && (
                   <label className="grid min-w-0 gap-1">
                     Datum des Beginns
@@ -176,17 +220,23 @@ export function PaymentClauses({
                 )}
                 {value.anchor.kind === 'invoice-date' &&
                   !reviewedInvoiceDate(draft.issueDate) && (
-                    <button
-                      id={`${fieldId(path)}-review-issue-date`}
-                      name={`${fieldId(path)}-review-issue-date`}
-                      type="button"
-                      className="text-left underline"
-                      onClick={() =>
-                        document.getElementById(fieldId('issueDate'))?.focus()
-                      }
-                    >
-                      Rechnungsdatum prüfen
-                    </button>
+                    <div className="grid gap-1">
+                      <span>
+                        Nächster Schritt: Rechnungsdatum unter „Allgemein“
+                        prüfen und bestätigen.
+                      </span>
+                      <button
+                        id={`${fieldId(path)}-review-issue-date`}
+                        name={`${fieldId(path)}-review-issue-date`}
+                        type="button"
+                        className="text-left underline"
+                        onClick={() =>
+                          document.getElementById(fieldId('issueDate'))?.focus()
+                        }
+                      >
+                        Zum Rechnungsdatum springen
+                      </button>
+                    </div>
                   )}
                 {value.anchor.kind === 'invoice-date' &&
                   reviewedInvoiceDate(draft.issueDate) &&
@@ -207,6 +257,23 @@ export function PaymentClauses({
                   )}
                 {kind === 'net' && value.anchor.kind !== 'unknown' && (
                   <span>Fristberechnung: Beginn + Kalendertage.</span>
+                )}
+                {nextNetStep === 'anchor-date' && (
+                  <span>
+                    Nächster Schritt: Datum des Fristbeginns eingeben.
+                  </span>
+                )}
+                {nextNetStep === 'terms' && (
+                  <span>
+                    Nächster Schritt: Zahlungsbedingungen oben prüfen und
+                    bestätigen.
+                  </span>
+                )}
+                {nextNetStep === 'clause' && (
+                  <span>
+                    Nächster Schritt: Nettofälligkeit und Fristbeginn
+                    bestätigen; danach wird der Fälligkeitstermin berechnet.
+                  </span>
                 )}
               </>
             )}
