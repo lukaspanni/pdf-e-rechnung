@@ -484,11 +484,12 @@ export function Home({
                               problem: directory.problem,
                               detectedBuyer,
                               busy: directory.busy,
-                              legacyPresent: directory.legacyPresent,
-                              legacyDeletable: directory.legacyDeletable,
+                              legacy: directory.legacy,
+                              legacyChanged: directory.legacyChanged,
+                              legacyAvailable: directory.legacyAvailable,
                               onAdd: directory.add,
                               onDelete: directory.remove,
-                              onDeleteLegacy: directory.removeLegacy,
+                              onImportLegacy: directory.importLegacy,
                             }}
                             viewerController={viewerRef.current}
                             canGenerate={Boolean(verifiedInvoice)}

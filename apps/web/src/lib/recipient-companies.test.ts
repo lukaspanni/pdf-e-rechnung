@@ -115,4 +115,15 @@ describe('recipient directory', () => {
       )
     },
   )
+
+  it('finds an incomplete candidate by street and postal code despite a different name', () => {
+    const detected = buyer()
+    detected.name = { value: 'Andere GmbH', status: 'extracted' }
+    detected.city = { status: 'missing' }
+    expect(compareRecipients(detected, [recipient])[0]).toMatchObject({
+      recipient,
+      differing: ['name'],
+      missing: ['city'],
+    })
+  })
 })
