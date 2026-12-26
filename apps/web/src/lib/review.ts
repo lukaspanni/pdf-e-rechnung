@@ -13,6 +13,7 @@ export function fieldNeedsReview(
 ): boolean {
   return (
     Boolean(field.competingEvidence) ||
+    Boolean(field.reviewRequired) ||
     (path.startsWith('lines.') &&
       /\.(?:quantity|unitCode|priceBasisQuantity)$/.test(path) &&
       Boolean(field.latestEvidenceMissing)) ||
@@ -39,19 +40,21 @@ function uncertainFields(value: unknown, path = ''): Array<ReviewIssue> {
             path,
             message: field.latestEvidenceMissing
               ? 'PDF-Angabe fehlt bei erneuter Erkennung'
-              : field.competingEvidence
-                ? 'Neue PDF-Angabe muss geprüft werden'
-                : field.status === 'missing'
-                  ? 'Vorgeschlagene Einheit muss geprüft werden'
-                  : field.status === 'profile-suggested'
-                    ? field.origin === 'settings-default'
-                      ? path === 'issueDate'
-                        ? 'Lokales Datum ist ein Vorschlag und muss geprüft werden'
-                        : 'Standardvorschlag aus Einstellungen muss geprüft werden'
-                      : 'Wert aus Einstellungen muss geprüft werden'
-                    : field.status === 'extracted'
-                      ? 'Erkannter Wert muss bestätigt oder bearbeitet werden'
-                      : 'Erkannter Wert muss geprüft werden',
+              : field.reviewRequired
+                ? 'Angabe nach Änderung des Empfängers erneut prüfen'
+                : field.competingEvidence
+                  ? 'Neue PDF-Angabe muss geprüft werden'
+                  : field.status === 'missing'
+                    ? 'Vorgeschlagene Einheit muss geprüft werden'
+                    : field.status === 'profile-suggested'
+                      ? field.origin === 'settings-default'
+                        ? path === 'issueDate'
+                          ? 'Lokales Datum ist ein Vorschlag und muss geprüft werden'
+                          : 'Standardvorschlag aus Einstellungen muss geprüft werden'
+                        : 'Wert aus Einstellungen muss geprüft werden'
+                      : field.status === 'extracted'
+                        ? 'Erkannter Wert muss bestätigt oder bearbeitet werden'
+                        : 'Erkannter Wert muss geprüft werden',
             severity: 'warning',
             priority: 1,
           },

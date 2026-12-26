@@ -327,11 +327,11 @@ export function verifyInvoiceDraft(draft: InvoiceDraft): VerifiedInvoice {
   const hasConflict = (value: unknown): boolean => {
     if (!value || typeof value !== 'object') return false
     if ('status' in value)
-      return 'competingEvidence' in value && Boolean(value.competingEvidence)
+      return ('competingEvidence' in value && Boolean(value.competingEvidence)) || ('reviewRequired' in value && Boolean(value.reviewRequired))
     return Object.values(value).some(hasConflict)
   }
   if (hasConflict({ ...draft, lines: invoiceLines }))
-    throw new Error('Neue PDF-Angaben müssen geprüft werden.')
+    throw new Error('Angaben müssen erneut geprüft werden.')
   const bic = draft.payment.bic
   const iban = draft.payment.iban.value?.replace(/\s/g, '').toUpperCase()
   if (
@@ -630,6 +630,8 @@ export type DraftField<T> = {
   pdfEvidence?: { value: T; source?: FieldSource }
   competingEvidence?: { value: T; source?: FieldSource }
   competingEvidenceHistory?: Array<{ value: T; source?: FieldSource }>
+  /** Reviewer acknowledgement is required after a related identity changes. */
+  reviewRequired?: true
   latestEvidenceMissing?: boolean
   alternatives?: Array<{
     value: T
@@ -804,6 +806,7 @@ export function confirmDraftField<T>(field: DraftField<T>): DraftField<T> {
     competingEvidence,
     competingEvidenceHistory: _history,
     latestEvidenceMissing: _missing,
+    reviewRequired: _reviewRequired,
     ...rest
   } = field
   return {

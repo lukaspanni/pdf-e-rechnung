@@ -8,6 +8,7 @@ import {
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect } from 'react'
+import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runInvoiceExtraction } from '@app/invoice-extraction'
 import { createInvoiceDraft } from '@app/invoice-core'
@@ -73,6 +74,7 @@ vi.mock('@/components/ui/resizable', () => ({
 
 describe('Home', () => {
   beforeEach(() => {
+    vi.stubGlobal('indexedDB', new IDBFactory())
     viewerCallbacks.loads.length = 0
     viewerCallbacks.errors.length = 0
     const values = new Map<string, string>()

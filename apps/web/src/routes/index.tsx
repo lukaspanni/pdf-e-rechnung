@@ -8,7 +8,11 @@ import {
   invalidateExportReviews,
   verifyInvoiceDraft,
 } from '@app/invoice-core'
-import type { InvoiceDraft, VerifiedInvoice } from '@app/invoice-core'
+import type {
+  DraftParty,
+  InvoiceDraft,
+  VerifiedInvoice,
+} from '@app/invoice-core'
 import type { DocumentModel } from '@app/pdf-core'
 import type { DragEvent } from 'react'
 import type { PdfViewerController } from '@/lib/pdf-source'
@@ -30,6 +34,7 @@ import {
   reconcileInvoiceDefaults,
 } from '@/lib/invoice-defaults'
 import { eInvoiceGenerator } from '@/lib/configured-einvoice-generator'
+import { useRecipientDirectory } from '@/lib/use-recipient-directory'
 import {
   ResizableHandle,
   ResizablePanel,
@@ -53,6 +58,8 @@ export function Home({
   const [viewerAttempt, setViewerAttempt] = useState(0)
   const [exporting, setExporting] = useState(false)
   const [draft, setDraft] = useState<InvoiceDraft | null>(null)
+  const directory = useRecipientDirectory()
+  const [detectedBuyer, setDetectedBuyer] = useState<DraftParty | null>(null)
   const [initialSettings] = useState(loadExtractionSettingsState)
   const [settings, setSettings] = useState<ExtractionSettings>(
     initialSettings.settings,
@@ -95,7 +102,9 @@ export function Home({
         return (
           !['extracted', 'uncertain', 'profile-suggested'].includes(
             field.status,
-          ) && !('competingEvidence' in value && value.competingEvidence)
+          ) &&
+          !('competingEvidence' in value && value.competingEvidence) &&
+          !('reviewRequired' in value && value.reviewRequired)
         )
       }
       return Object.values(value).every(reviewComplete)
@@ -127,6 +136,7 @@ export function Home({
     exportGeneration.current += 1
     setExtracting(true)
     setExtractionError(false)
+    setDetectedBuyer(null)
     void (async () => {
       try {
         const result = await runInvoiceExtraction(loadedDocument, {
@@ -136,6 +146,7 @@ export function Home({
           setExtractionError(true)
         } else if (isCurrent() && result.draft) {
           const extracted = result.draft
+          setDetectedBuyer(structuredClone(extracted.buyer))
           const today = localCalendarDate(new Date())
           setDraft((current) =>
             isCurrent()
@@ -173,6 +184,7 @@ export function Home({
       JSON.stringify(next.invoiceNumberPatterns)
     if (patternsChanged) {
       extractionGeneration.current += 1
+      setDetectedBuyer(null)
       if (activeFileRef.current) setExtracting(true)
     }
     const normalized = {
@@ -211,6 +223,7 @@ export function Home({
     activeFileGeneration.current += 1
     setFileGeneration(activeFileGeneration.current)
     extractionGeneration.current += 1
+    setDetectedBuyer(null)
     activeFileRef.current = null
     const validationError = validatePdfFile(candidate)
     if (validationError) {
@@ -346,6 +359,7 @@ export function Home({
                     onClick={() => {
                       exportGeneration.current += 1
                       extractionGeneration.current += 1
+                      setDetectedBuyer(null)
                       setExtracting(true)
                       setExtractionRun((run) => run + 1)
                     }}
@@ -465,6 +479,18 @@ export function Home({
                               )
                             }}
                             sellerProfile={settings.sellerProfile ?? {}}
+                            recipientDirectory={{
+                              recipients: directory.recipients,
+                              problem: directory.problem,
+                              detectedBuyer,
+                              busy: directory.busy,
+                              legacy: directory.legacy,
+                              legacyChanged: directory.legacyChanged,
+                              legacyAvailable: directory.legacyAvailable,
+                              onAdd: directory.add,
+                              onDelete: directory.remove,
+                              onImportLegacy: directory.importLegacy,
+                            }}
                             viewerController={viewerRef.current}
                             canGenerate={Boolean(verifiedInvoice)}
                             generating={exporting}
@@ -485,6 +511,7 @@ export function Home({
                                   variant="outline"
                                   onClick={() => {
                                     extractionGeneration.current += 1
+                                    setDetectedBuyer(null)
                                     setExtracting(true)
                                     setExtractionRun((run) => run + 1)
                                   }}
