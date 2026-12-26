@@ -253,6 +253,7 @@ export function InvoiceLines({
                   label={`Einheit ${index + 1}`}
                   {...bind(`lines.${index}.unitCode`, line.unitCode)}
                   onChange={(v) => update(`lines.${index}.unitCode`, v)}
+                  control={{ kind: 'unit-code' }}
                 />
                 <Field
                   label={`Einzelpreis ${index + 1}`}

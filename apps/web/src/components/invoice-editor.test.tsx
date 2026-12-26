@@ -74,6 +74,107 @@ describe('InvoiceEditor', () => {
     ).toHaveAttribute('name', 'invoice-grossTotalMinor-alternatives')
   })
 
+  it('selects readable unit labels while storing their EN codes', async () => {
+    const draft = createInvoiceDraft()
+    draft.lines = [
+      {
+        description: { value: 'Artikel', status: 'missing' },
+        quantity: { value: 1, status: 'missing' },
+        unitCode: { value: 'C62', status: 'missing' },
+        unitPriceMinor: { value: 100, status: 'missing' },
+        netAmountMinor: { value: 100, status: 'missing' },
+        vatRateBasisPoints: { value: 1900, status: 'missing' },
+      },
+    ]
+    const onDraftChange = vi.fn()
+    const user = userEvent.setup()
+    render(<StatefulEditor initialDraft={draft} onDraftChange={onDraftChange} />)
+
+    const unit = screen.getByLabelText('Einheit 1')
+    expect(unit).toHaveValue('C62')
+    expect(unit).toHaveClass('h-8')
+    expect(
+      screen.getByRole('option', {
+        name: 'Eins (häufig für Stückzahlen und Pauschalen) — C62',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('option', { name: 'Stück — H87' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('option', { name: 'Kein Standard' }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', { name: 'Einheitencodes nachschlagen' }),
+    ).not.toBeInTheDocument()
+
+    await user.selectOptions(unit, 'H87')
+
+    expect(onDraftChange.mock.lastCall?.[0].lines[0]?.unitCode).toMatchObject({
+      value: 'H87',
+      status: 'user-edited',
+    })
+  })
+
+  it('shows the custom-code input and link only after choosing custom, preserving unknown codes', async () => {
+    const draft = createInvoiceDraft()
+    draft.lines = [
+      {
+        description: { value: 'Artikel', status: 'missing' },
+        quantity: { value: 1, status: 'missing' },
+        unitCode: { value: 'C62', status: 'missing' },
+        unitPriceMinor: { value: 100, status: 'missing' },
+        netAmountMinor: { value: 100, status: 'missing' },
+        vatRateBasisPoints: { value: 1900, status: 'missing' },
+      },
+    ]
+    const onDraftChange = vi.fn()
+    const user = userEvent.setup()
+    render(<StatefulEditor initialDraft={draft} onDraftChange={onDraftChange} />)
+
+    await user.selectOptions(
+      screen.getByLabelText('Einheit 1'),
+      '__custom_unit_code__',
+    )
+    const customCode = screen.getByLabelText('Einheit 1 – eigener Code')
+    expect(customCode).toHaveValue('')
+    expect(
+      screen.getByRole('link', { name: 'Einheitencodes nachschlagen' }),
+    ).toHaveAttribute(
+      'href',
+      'https://www.invoice-converter.com/de/resources/code-lists/unit-codes',
+    )
+
+    await user.type(customCode, 'ZZZ')
+    expect(onDraftChange.mock.lastCall?.[0].lines[0]?.unitCode.value).toBe(
+      'ZZZ',
+    )
+  })
+
+  it('keeps a pre-existing unknown unit code editable as a custom code', () => {
+    const draft = createInvoiceDraft()
+    draft.lines = [
+      {
+        description: { value: 'Artikel', status: 'missing' },
+        quantity: { value: 1, status: 'missing' },
+        unitCode: {
+          value: 'ZZZ',
+          status: 'extracted',
+          source: { page: 1, sourceText: 'ZZZ', sourceItemIds: ['unit-code'] },
+        },
+        unitPriceMinor: { value: 100, status: 'missing' },
+        netAmountMinor: { value: 100, status: 'missing' },
+        vatRateBasisPoints: { value: 1900, status: 'missing' },
+      },
+    ]
+    render(<InvoiceEditor draft={draft} onChange={vi.fn()} />)
+
+    expect(screen.getByLabelText('Einheit 1 – eigener Code')).toHaveValue('ZZZ')
+    expect(
+      screen.getByRole('link', { name: 'Einheitencodes nachschlagen' }),
+    ).toBeInTheDocument()
+  })
+
   it('navigates to field evidence and replaces the selected highlight', () => {
     const draft = createInvoiceDraft()
     draft.number = {

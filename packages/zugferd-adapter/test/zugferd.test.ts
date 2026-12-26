@@ -242,9 +242,14 @@ describe('ZUGFeRD adapter', () => {
     )
   })
 
-  it.each([1, 100])(
-    'emits and validates a reviewed price basis of %s',
-    async (basis) => {
+  it.each([
+    { basis: 1, unitCode: 'C62' },
+    { basis: 100, unitCode: 'HUR' },
+    { basis: 100, unitCode: 'KGM' },
+    { basis: 100, unitCode: 'KWH' },
+  ])(
+    'emits and validates a reviewed price basis of $basis in $unitCode units',
+    async ({ basis, unitCode }) => {
       const net = basis === 100 ? 3 : 300
       const invoice = reviewedSyntheticPayload(
         {
@@ -252,7 +257,7 @@ describe('ZUGFeRD adapter', () => {
           lines: [
             {
               ...mockInvoice.lines[0],
-              unitCode: 'C62',
+              unitCode,
               quantity: 3,
               unitPriceMinor: 100,
               priceBasisQuantity: basis,
@@ -277,9 +282,12 @@ describe('ZUGFeRD adapter', () => {
         true,
       )
       const xml = await createZugferdXml(invoice)
+      expect(xml).toContain(
+        `<ram:BilledQuantity unitCode="${unitCode}">3</ram:BilledQuantity>`,
+      )
       expect(xml).toMatch(
         new RegExp(
-          `<ram:BasisQuantity unitCode="C62">${basis}</ram:BasisQuantity>`,
+          `<ram:BasisQuantity unitCode="${unitCode}">${basis}</ram:BasisQuantity>`,
         ),
       )
       expect(xml).toMatch(

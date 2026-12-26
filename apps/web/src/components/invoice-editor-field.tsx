@@ -1,5 +1,6 @@
 import { AlertCircle, CheckCircle2, Circle, Info } from 'lucide-react'
 import { formatMoney } from '@app/invoice-core'
+import { UnitCodeControl } from './unit-code-control'
 import type { DraftField } from '@app/invoice-core'
 import { fieldNeedsReview } from '@/lib/review'
 import { Button } from '@/components/ui/button'
@@ -12,6 +13,10 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+
+type FieldControl = {
+  kind: 'unit-code'
+}
 
 type FieldProps = {
   path: string
@@ -30,6 +35,7 @@ type FieldProps = {
   percentage?: boolean
   compact?: boolean
   issue?: string | undefined
+  control?: FieldControl
 }
 
 export const fieldId = (path: string) => `invoice-${path.replaceAll('.', '-')}`
@@ -51,6 +57,7 @@ export function Field({
   percentage,
   compact,
   issue,
+  control,
 }: FieldProps) {
   const id = fieldId(path)
   const value =
@@ -147,7 +154,20 @@ export function Field({
     >
       <label htmlFor={id}>{label}</label>
       <span className="grid min-w-0 gap-1">
-        {multiline ? (
+        {control?.kind === 'unit-code' ? (
+          <UnitCodeControl
+            id={id}
+            name={id}
+            label={label}
+            value={value}
+            onChange={onChange}
+            onFocus={() => onSelect(path, field)}
+            invalid={invalid}
+            describedBy={issue ? `${id}-issue` : undefined}
+            selected={selected}
+            needsReview={needsReview}
+          />
+        ) : multiline ? (
           <Textarea {...common} className={className} />
         ) : decimalInput ? (
           <DecimalInput

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Plus, Settings2, Trash2 } from 'lucide-react'
+import { UnitCodeControl } from './unit-code-control'
 import type { ExtractionSettings } from '@/lib/extraction-settings'
 import type { SellerProfile } from '@app/invoice-core'
 import {
@@ -211,15 +212,24 @@ export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
               <label htmlFor="settings-default-unit" className="text-sm">
                 Einheit (Code)
               </label>
-              <Input
+              <UnitCodeControl
                 id="settings-default-unit"
                 name="settings-default-unit"
+                label="Einheit (Code)"
                 value={unit}
-                aria-invalid={!validUnit}
-                onChange={(event) => setUnit(event.target.value)}
+                invalid={!validUnit}
+                allowNone
+                describedBy={
+                  validUnit ? undefined : 'settings-default-unit-error'
+                }
+                onChange={setUnit}
               />
               {!validUnit && (
-                <p className="text-sm text-red-700" role="alert">
+                <p
+                  id="settings-default-unit-error"
+                  className="text-sm text-red-700"
+                  role="alert"
+                >
                   Bitte einen Code mit bis zu drei Buchstaben oder Ziffern
                   eingeben.
                 </p>
