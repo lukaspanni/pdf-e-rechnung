@@ -21,6 +21,7 @@ import { InvoiceLines } from './invoice-editor-lines'
 import { InvoiceTotals } from './invoice-editor-totals'
 import { InvoicePayment } from './invoice-editor-payment'
 import type { CompletedReview } from './invoice-editor-review'
+import type { RecipientDirectoryProps } from './recipient-directory'
 import type { PdfViewerController } from '@/lib/pdf-source'
 import type { DraftField, InvoiceDraft, SellerProfile } from '@app/invoice-core'
 import { buildReviewQueue } from '@/lib/review'
@@ -34,6 +35,7 @@ type Props = {
   canGenerate?: boolean
   generating?: boolean
   onGenerate?: () => void
+  recipientDirectory?: RecipientDirectoryProps
 }
 
 function remapLinePath(
@@ -62,6 +64,7 @@ export function InvoiceEditor({
   canGenerate = false,
   generating = false,
   onGenerate,
+  recipientDirectory,
 }: Props) {
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
   const [completedReviews, setCompletedReviews] = useState<
@@ -315,7 +318,14 @@ export function InvoiceEditor({
         />
       </Section>
       <InvoiceParties
-        {...{ draft, sellerProfile, bind, update, applyUpdate }}
+        {...{
+          draft,
+          sellerProfile,
+          bind,
+          update,
+          applyUpdate,
+          recipientDirectory,
+        }}
       />
       <InvoiceLines
         {...{ draft, bind, update, applyUpdate, viewerController }}

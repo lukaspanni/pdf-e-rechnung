@@ -4,6 +4,8 @@ import {
   releaseProfileSeller,
 } from '@app/invoice-core'
 import { Field, Section } from './invoice-editor-field'
+import { RecipientDirectory } from './recipient-directory'
+import type { RecipientDirectoryProps } from './recipient-directory'
 import type { InvoiceDraft, SellerProfile } from '@app/invoice-core'
 import type {
   ApplyInvoiceUpdate,
@@ -18,12 +20,14 @@ export function InvoiceParties({
   bind,
   update,
   applyUpdate,
+  recipientDirectory,
 }: {
   draft: InvoiceDraft
   sellerProfile: SellerProfile
   bind: BindInvoiceField
   update: UpdateInvoiceField
   applyUpdate: ApplyInvoiceUpdate
+  recipientDirectory?: RecipientDirectoryProps | undefined
 }) {
   const profileFields = [
     ['Name', draft.seller.name, sellerProfile.name],
@@ -154,6 +158,13 @@ export function InvoiceParties({
         />
       </Section>
       <Section title="Rechnungsempfänger" columns={1}>
+        {recipientDirectory && (
+          <RecipientDirectory
+            draft={draft}
+            applyUpdate={applyUpdate}
+            directory={recipientDirectory}
+          />
+        )}
         <Field
           label="Name"
           {...bind('buyer.name', draft.buyer.name)}
