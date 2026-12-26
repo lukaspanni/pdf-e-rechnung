@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import {
   confirmDraftField,
   invalidateDerivedDueDate,
+  invalidateExportReviews,
+  lineOccurrence,
   synchronizePaymentInvoiceDate,
 } from '@app/invoice-core'
 import {
@@ -26,6 +28,13 @@ type PendingBulkReview = {
   path: string
   issue: ReviewIssue
   expectedFingerprint: string
+  lineConfirmation: BulkLineConfirmation | null
+}
+
+type BulkLineConfirmation = {
+  draftFingerprint: string
+  lineFingerprints: Array<string>
+  confirmedPaths: ReadonlyArray<string>
 }
 
 export function useInvoiceBulkConfirmation({
@@ -52,11 +61,36 @@ export function useInvoiceBulkConfirmation({
     if (!resolved.length) return
 
     const completed = resolved.flatMap((pending) => {
-      const path = remapInvoiceLinePath(
+      let path = remapInvoiceLinePath(
         pending.path,
         pending.sourceLines,
         draft.lines,
       )
+      if (!path && pending.section === 'lines') {
+        const index = /^lines\.(\d+)\./.exec(pending.path)?.[1]
+        const fingerprint =
+          index && pending.sourceLineFingerprints[Number(index)]
+        const source = index && pending.sourceLines[Number(index)]
+        const expectedLine =
+          index && pending.lineConfirmation?.lineFingerprints[Number(index)]
+        const unique =
+          fingerprint &&
+          source &&
+          expectedLine &&
+          !source.manualId &&
+          !lineOccurrence(source) &&
+          pending.sourceLineFingerprints.filter((item) => item === fingerprint)
+            .length === 1 &&
+          pending.lineConfirmation?.lineFingerprints.filter(
+            (item) => item === expectedLine,
+          ).length === 1
+        if (
+          unique &&
+          pending.lineConfirmation?.confirmedPaths.includes(pending.path) &&
+          pending.lineConfirmation.draftFingerprint === JSON.stringify(draft)
+        )
+          path = pending.path
+      }
       if (
         !path ||
         (pending.section === 'lines' &&
@@ -89,6 +123,21 @@ export function useInvoiceBulkConfirmation({
   const confirmPlan = (plan: ReturnType<typeof createBulkConfirmationPlan>) => {
     if (!plan.snapshots.length) return
 
+    // Precompute evidence without mutating it during a replayable state update.
+    // For unanchored lines, any other draft change prevents attribution.
+    const expected =
+      plan.section === 'lines' ? confirmBulkSection({ draft, plan }) : null
+    const lineConfirmation: BulkLineConfirmation | null = expected
+      ? {
+          draftFingerprint: JSON.stringify(
+            invalidateExportReviews(expected.draft),
+          ),
+          lineFingerprints: expected.draft.lines.map((line) =>
+            JSON.stringify(line),
+          ),
+          confirmedPaths: expected.confirmedPaths,
+        }
+      : null
     const candidates = bulkConfirmationCandidates(draft, plan.section)
     const pending = plan.snapshots.flatMap((snapshot) => {
       const candidate = candidates.find((item) => item.path === snapshot.path)
@@ -105,6 +154,7 @@ export function useInvoiceBulkConfirmation({
           expectedFingerprint: JSON.stringify(
             confirmDraftField(candidate.field),
           ),
+          lineConfirmation,
         },
       ]
     })
