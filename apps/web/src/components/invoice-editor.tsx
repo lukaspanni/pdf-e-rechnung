@@ -22,6 +22,7 @@ import type {
   SellerProfileSaveOutcome,
   SellerProfileSaveRequest,
 } from './invoice-editor-parties'
+import type { RecipientDirectoryProps } from './recipient-directory'
 import type { PdfViewerController } from '@/lib/pdf-source'
 import type { DraftField, InvoiceDraft, SellerProfile } from '@app/invoice-core'
 import { Button } from '@/components/ui/button'
@@ -40,6 +41,7 @@ type Props = {
   canGenerate?: boolean
   generating?: boolean
   onGenerate?: () => void
+  recipientDirectory?: RecipientDirectoryProps
 }
 
 const emptyDate = (value: string | undefined) =>
@@ -56,6 +58,7 @@ export function InvoiceEditor({
   canGenerate = false,
   generating = false,
   onGenerate,
+  recipientDirectory,
 }: Props) {
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
   const [completedReviews, setCompletedReviews] = useState<
@@ -284,6 +287,7 @@ export function InvoiceEditor({
           chooseAlternative,
           getBulkConfirmationControl,
           ...(onSaveSellerProfile ? { onSaveSellerProfile } : {}),
+          recipientDirectory,
         }}
       />
       <InvoiceLines
