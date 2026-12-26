@@ -88,7 +88,9 @@ describe('InvoiceEditor', () => {
     ]
     const onDraftChange = vi.fn()
     const user = userEvent.setup()
-    render(<StatefulEditor initialDraft={draft} onDraftChange={onDraftChange} />)
+    render(
+      <StatefulEditor initialDraft={draft} onDraftChange={onDraftChange} />,
+    )
 
     const unit = screen.getByLabelText('Einheit 1')
     expect(unit).toHaveValue('C62')
@@ -130,7 +132,9 @@ describe('InvoiceEditor', () => {
     ]
     const onDraftChange = vi.fn()
     const user = userEvent.setup()
-    render(<StatefulEditor initialDraft={draft} onDraftChange={onDraftChange} />)
+    render(
+      <StatefulEditor initialDraft={draft} onDraftChange={onDraftChange} />,
+    )
 
     await user.selectOptions(
       screen.getByLabelText('Einheit 1'),
@@ -411,6 +415,50 @@ describe('InvoiceEditor', () => {
     expect(onChange.mock.calls[0]?.[0].lines[0]?.quantity.value).toBe(1.5)
   })
 
+  it('localizes displayed decimals and accepts comma and dot without changing precision', async () => {
+    const draft = createInvoiceDraft()
+    draft.lines = [
+      {
+        description: { value: 'Beratung', status: 'missing' },
+        quantity: { value: 1.125, status: 'missing' },
+        unitCode: { value: 'C62', status: 'missing' },
+        unitPriceMinor: { value: 10000, status: 'missing' },
+        priceBasisQuantity: { value: 2.5, status: 'missing' },
+        netAmountMinor: { value: 10000, status: 'missing' },
+        vatRateBasisPoints: { value: 1900, status: 'missing' },
+      },
+    ]
+    const onDraftChange = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <StatefulEditor initialDraft={draft} onDraftChange={onDraftChange} />,
+    )
+
+    const quantity = screen.getByLabelText('Menge 1')
+    const priceBasis = screen.getByLabelText('Preiseinheit 1')
+    const unitPrice = screen.getByLabelText('Einzelpreis 1')
+    expect(quantity).toHaveValue('1,125')
+    expect(priceBasis).toHaveValue('2,5')
+    expect(unitPrice).toHaveValue('100,00')
+
+    await user.click(quantity)
+    await user.keyboard('{Control>}a{/Control}1.375')
+    expect(quantity).toHaveValue('1.375')
+    expect(onDraftChange.mock.lastCall?.[0].lines[0]?.quantity.value).toBe(
+      1.375,
+    )
+    await user.tab()
+    expect(quantity).toHaveValue('1,375')
+
+    await user.click(unitPrice)
+    await user.keyboard('{Control>}a{/Control}210,08')
+    expect(
+      onDraftChange.mock.lastCall?.[0].lines[0]?.unitPriceMinor.value,
+    ).toBe(21008)
+    await user.tab()
+    expect(unitPrice).toHaveValue('210,08')
+  })
+
   it('keeps decimal monetary input intact while typing and pasting', async () => {
     const draft = createInvoiceDraft()
     draft.lines = [
@@ -441,7 +489,9 @@ describe('InvoiceEditor', () => {
     draft.netTotalMinor = { value: 10000, status: 'extracted' }
     const onDraftChange = vi.fn()
     const user = userEvent.setup()
-    render(<StatefulEditor initialDraft={draft} onDraftChange={onDraftChange} />)
+    render(
+      <StatefulEditor initialDraft={draft} onDraftChange={onDraftChange} />,
+    )
 
     const unitPrice = screen.getByLabelText('Einzelpreis 1')
     expect(unitPrice).toHaveAttribute('type', 'text')
@@ -450,7 +500,9 @@ describe('InvoiceEditor', () => {
     await user.keyboard('{Control>}a{/Control}210.08')
 
     expect(unitPrice).toHaveValue('210.08')
-    expect(onDraftChange.mock.lastCall?.[0].lines[0]?.unitPriceMinor).toMatchObject({
+    expect(
+      onDraftChange.mock.lastCall?.[0].lines[0]?.unitPriceMinor,
+    ).toMatchObject({
       value: 21008,
       status: 'user-edited',
       extractedValue: 10000,
@@ -460,7 +512,9 @@ describe('InvoiceEditor', () => {
     await user.click(taxableAmount)
     await user.keyboard('{Control>}a{/Control}')
     await user.paste('252.10')
-    expect(onDraftChange.mock.lastCall?.[0].vatBreakdown[0]?.taxableAmountMinor).toMatchObject({
+    expect(
+      onDraftChange.mock.lastCall?.[0].vatBreakdown[0]?.taxableAmountMinor,
+    ).toMatchObject({
       value: 25210,
       status: 'user-edited',
     })
@@ -469,11 +523,13 @@ describe('InvoiceEditor', () => {
     await user.click(taxAmount)
     await user.keyboard('{Control>}a{/Control}')
     await user.paste('42.02')
-    expect(onDraftChange.mock.lastCall?.[0].vatBreakdown[0]?.taxAmountMinor.value).toBe(
-      4202,
-    )
     expect(
-      screen.getByText('Nettosumme entspricht nicht der Umsatzsteueraufschlüsselung'),
+      onDraftChange.mock.lastCall?.[0].vatBreakdown[0]?.taxAmountMinor.value,
+    ).toBe(4202)
+    expect(
+      screen.getByText(
+        'Nettosumme entspricht nicht der Umsatzsteueraufschlüsselung',
+      ),
     ).toBeInTheDocument()
   })
 
@@ -491,38 +547,40 @@ describe('InvoiceEditor', () => {
     ]
     const onDraftChange = vi.fn()
     const user = userEvent.setup()
-    render(<StatefulEditor initialDraft={draft} onDraftChange={onDraftChange} />)
+    render(
+      <StatefulEditor initialDraft={draft} onDraftChange={onDraftChange} />,
+    )
 
     const unitPrice = screen.getByLabelText('Einzelpreis 1')
     await user.click(unitPrice)
     await user.keyboard('{Control>}a{/Control}0,00')
-    expect(onDraftChange.mock.lastCall?.[0].lines[0]?.unitPriceMinor.value).toBe(
-      0,
-    )
+    expect(
+      onDraftChange.mock.lastCall?.[0].lines[0]?.unitPriceMinor.value,
+    ).toBe(0)
     await user.tab()
-    expect(unitPrice).toHaveValue('0.00')
+    expect(unitPrice).toHaveValue('0,00')
 
     await user.click(unitPrice)
     await user.keyboard('{Control>}a{/Control}1.234')
     await user.tab()
-    expect(unitPrice).toHaveValue('1.23')
-    expect(onDraftChange.mock.lastCall?.[0].lines[0]?.unitPriceMinor.value).toBe(
-      123,
-    )
+    expect(unitPrice).toHaveValue('1,23')
+    expect(
+      onDraftChange.mock.lastCall?.[0].lines[0]?.unitPriceMinor.value,
+    ).toBe(123)
 
     await user.click(unitPrice)
     await user.keyboard('{Control>}a{/Control}')
     await user.paste('90071992547409.91')
-    expect(onDraftChange.mock.lastCall?.[0].lines[0]?.unitPriceMinor.value).toBe(
-      Number.MAX_SAFE_INTEGER,
-    )
+    expect(
+      onDraftChange.mock.lastCall?.[0].lines[0]?.unitPriceMinor.value,
+    ).toBe(Number.MAX_SAFE_INTEGER)
     await user.keyboard('{Control>}a{/Control}')
     await user.paste('90071992547409.92')
     await user.tab()
-    expect(unitPrice).toHaveValue('90071992547409.91')
-    expect(onDraftChange.mock.lastCall?.[0].lines[0]?.unitPriceMinor.value).toBe(
-      Number.MAX_SAFE_INTEGER,
-    )
+    expect(unitPrice).toHaveValue('90071992547409,91')
+    expect(
+      onDraftChange.mock.lastCall?.[0].lines[0]?.unitPriceMinor.value,
+    ).toBe(Number.MAX_SAFE_INTEGER)
   })
 
   it('preserves a manually edited amount and source evidence after synthetic extraction reruns', async () => {
@@ -570,11 +628,9 @@ describe('InvoiceEditor', () => {
       status: 'extracted',
     }
     const reconciled = reconcileExtraction(rerun, manuallyEdited)
-    view.rerender(
-      <InvoiceEditor draft={reconciled} onChange={onDraftChange} />,
-    )
+    view.rerender(<InvoiceEditor draft={reconciled} onChange={onDraftChange} />)
 
-    expect(screen.getByLabelText('Einzelpreis 1')).toHaveValue('210.08')
+    expect(screen.getByLabelText('Einzelpreis 1')).toHaveValue('210,08')
     expect(reconciled.lines[0]?.unitPriceMinor).toMatchObject({
       value: 21008,
       extractedValue: 10000,

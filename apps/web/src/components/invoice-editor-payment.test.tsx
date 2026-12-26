@@ -129,10 +129,10 @@ describe('payment review', () => {
       return <InvoiceEditor draft={draft} onChange={setDraft} />
     }
     render(<Editor />)
-    expect(screen.getByLabelText('Skontobetrag')).toHaveValue('2.38')
-    expect(screen.getByLabelText('Zahlbetrag mit Skonto')).toHaveValue('116.62')
+    expect(screen.getByLabelText('Skontobetrag')).toHaveValue('2,38')
+    expect(screen.getByLabelText('Zahlbetrag mit Skonto')).toHaveValue('116,62')
     expect(screen.getByLabelText('Zahlbetrag ohne Skonto')).toHaveValue(
-      '119.00',
+      '119,00',
     )
     fireEvent.change(screen.getByLabelText('Skontobetrag'), {
       target: { value: '3.00' },
@@ -146,7 +146,8 @@ describe('payment review', () => {
           'innerhalb 10 Tagen 2 % Skonto Skontobetrag: 3,00 EUR Zahlbetrag mit Skonto: 116,62 EUR\n30 Tage netto Zahlbetrag ohne Skonto: 119,00 EUR',
       },
     })
-    expect(screen.getByLabelText('Skontobetrag')).toHaveValue('3.00')
+    fireEvent.blur(screen.getByLabelText('Skontobetrag'))
+    expect(screen.getByLabelText('Skontobetrag')).toHaveValue('3,00')
     expect(
       screen.queryAllByText('Betrag widerspricht dem Zahlungstext'),
     ).toHaveLength(0)

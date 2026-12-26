@@ -186,7 +186,7 @@ describe('payment edits during extraction', () => {
     await waitFor(() => expect(download).toBeEnabled())
     expect(
       screen.getByLabelText('Unbedingter Zahlbetrag laut PDF'),
-    ).toHaveValue('357.00')
+    ).toHaveValue('357,00')
     await user.click(
       screen.getByRole('button', { name: 'Erkennung erneut ausführen' }),
     )

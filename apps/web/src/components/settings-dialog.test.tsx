@@ -81,6 +81,35 @@ describe('SettingsDialog', () => {
     )
   })
 
+  it('displays and saves VAT defaults with a decimal comma', async () => {
+    const onSave = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <SettingsDialog
+        settings={{
+          invoiceNumberPatterns: [],
+          lineDefaults: { unitCode: 'C62', vatRateBasisPoints: 705 },
+        }}
+        onSave={onSave}
+      />,
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    const vat = screen.getByLabelText('Umsatzsteuersatz (%)')
+    expect(vat).toHaveValue('7,05')
+    await user.clear(vat)
+    await user.type(vat, '7,5')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        lineDefaults: { unitCode: 'C62', vatRateBasisPoints: 750 },
+      }),
+    )
+  })
+
   it('clears an existing preset when Kein Standard is selected and saves null', async () => {
     const onSave = vi.fn()
     const user = userEvent.setup()

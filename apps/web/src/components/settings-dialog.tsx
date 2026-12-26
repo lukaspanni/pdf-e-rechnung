@@ -26,6 +26,12 @@ type SettingsDialogProps = {
   onSave: (settings: ExtractionSettings) => void
 }
 
+const formatVatInput = (basisPoints: number) =>
+  new Intl.NumberFormat('de-DE', {
+    maximumFractionDigits: 2,
+    useGrouping: false,
+  }).format(basisPoints / 100)
+
 export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
   const [open, setOpen] = useState(false)
   const [patterns, setPatterns] = useState(settings.invoiceNumberPatterns)
@@ -39,10 +45,10 @@ export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
   const [vat, setVat] = useState(
     settings.lineDefaults?.vatRateBasisPoints === null
       ? ''
-      : String(
-          (settings.lineDefaults?.vatRateBasisPoints ??
+      : formatVatInput(
+          settings.lineDefaults?.vatRateBasisPoints ??
             defaultLineDefaults.vatRateBasisPoints ??
-            0) / 100,
+            0,
         ),
   )
   const normalizedUnit = unit.trim().toUpperCase()
@@ -88,7 +94,7 @@ export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
       setVat(
         defaults.vatRateBasisPoints === null
           ? ''
-          : String(defaults.vatRateBasisPoints / 100),
+          : formatVatInput(defaults.vatRateBasisPoints),
       )
     }
     setOpen(nextOpen)

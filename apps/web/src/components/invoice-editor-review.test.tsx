@@ -55,7 +55,7 @@ describe('invoice review controls', () => {
     }
     render(<Editor />)
     fireEvent.click(screen.getByRole('button', { name: 'Beide übernehmen' }))
-    expect(screen.getByLabelText('Umsatzsteuerbetrag 1')).toHaveValue('38.00')
+    expect(screen.getByLabelText('Umsatzsteuerbetrag 1')).toHaveValue('38,00')
     const review = () =>
       screen.getByRole('button', {
         name: 'Umsatzsteuer für beide Seiten geprüft',
@@ -70,11 +70,12 @@ describe('invoice review controls', () => {
       target: { value: '38.01' },
     })
     expect(review()).toBeInTheDocument()
+    fireEvent.blur(screen.getByLabelText('Umsatzsteuerbetrag 1'))
     fireEvent.click(review())
     fireEvent.click(
       screen.getByRole('button', { name: 'Nur einmal übernehmen' }),
     )
-    expect(screen.getByLabelText('Umsatzsteuerbetrag 1')).toHaveValue('38.01')
+    expect(screen.getByLabelText('Umsatzsteuerbetrag 1')).toHaveValue('38,01')
     fireEvent.click(screen.getByRole('button', { name: 'Beide übernehmen' }))
     expect(review()).toBeInTheDocument()
   })
