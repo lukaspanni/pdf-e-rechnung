@@ -19,6 +19,7 @@ export function InvoiceParties({
   bind,
   update,
   applyUpdate,
+  chooseAlternative,
   getBulkConfirmationControl,
 }: {
   draft: InvoiceDraft
@@ -26,6 +27,7 @@ export function InvoiceParties({
   bind: BindInvoiceField
   update: UpdateInvoiceField
   applyUpdate: ApplyInvoiceUpdate
+  chooseAlternative: (path: string, index: number) => void
   getBulkConfirmationControl: GetBulkConfirmationControl
 }) {
   const profileFields = [
@@ -151,8 +153,15 @@ export function InvoiceParties({
           label="Land"
           {...bind('seller.countryCode', draft.seller.countryCode)}
           onChange={(v) => update('seller.countryCode', v)}
+          onChooseAlternative={(index) =>
+            chooseAlternative('seller.countryCode', index)
+          }
           inline
         />
+        <p className="text-xs font-normal text-stone-600">
+          Nicht erkannte Länderangaben können fehlen. Bitte das Land anhand des
+          Belegs prüfen und fehlende Angaben manuell ergänzen.
+        </p>
         <Field
           label="USt-IdNr."
           {...bind('seller.vatId', draft.seller.vatId ?? { status: 'missing' })}
@@ -193,8 +202,15 @@ export function InvoiceParties({
           label="Land"
           {...bind('buyer.countryCode', draft.buyer.countryCode)}
           onChange={(v) => update('buyer.countryCode', v)}
+          onChooseAlternative={(index) =>
+            chooseAlternative('buyer.countryCode', index)
+          }
           inline
         />
+        <p className="text-xs font-normal text-stone-600">
+          Nicht erkannte Länderangaben können fehlen. Bitte das Land anhand des
+          Belegs prüfen und fehlende Angaben manuell ergänzen.
+        </p>
       </Section>
     </>
   )

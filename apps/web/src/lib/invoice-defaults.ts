@@ -124,6 +124,139 @@ export function reconcileInvoiceDefaults(
     next.status === 'missing' &&
     next.value === undefined &&
     !genuinelyMissing(next)
+  const exposesCountryEvidence = <T>(
+    next: DraftField<T>,
+    previous: DraftField<T>,
+  ) =>
+    (untouchedSuggestion(previous, 'settings-default') ||
+      untouchedSuggestion(previous, 'settings-profile')) &&
+    next.status === 'missing' &&
+    next.value === undefined &&
+    !genuinelyMissing(next)
+  const surfaceUnresolvedCountryEvidence = (
+    previousField: DraftField<string>,
+    nextField: DraftField<string>,
+    reviewedField: DraftField<string>,
+  ): DraftField<string> => {
+    if (
+      previousField.status !== 'user-edited' &&
+      previousField.status !== 'user-confirmed'
+    )
+      return previousField
+
+    type SourceEvidence = {
+      value: string
+      source: NonNullable<DraftField<string>['source']>
+    }
+    const sourceBacked = (
+      item:
+        { value: string; source?: DraftField<string>['source'] } | undefined,
+    ): Array<SourceEvidence> =>
+      item?.source ? [{ value: item.value, source: item.source }] : []
+    const candidates: Array<SourceEvidence> = [
+      ...(nextField.status === 'missing' &&
+      nextField.value === undefined &&
+      nextField.source
+        ? [
+            {
+              value:
+                nextField.source.sourceText.trim() || 'Unklare Länderangabe',
+              source: nextField.source,
+            },
+          ]
+        : []),
+      ...(nextField.alternatives?.flatMap((alternative) =>
+        alternative.source
+          ? [{ value: alternative.value, source: alternative.source }]
+          : [],
+      ) ?? []),
+      ...sourceBacked(nextField.competingEvidence),
+      ...(nextField.competingEvidenceHistory?.flatMap(sourceBacked) ?? []),
+    ]
+    const evidence = candidates.filter(
+      (candidate, index) =>
+        candidates.findIndex(
+          (other) => JSON.stringify(other) === JSON.stringify(candidate),
+        ) === index,
+    )
+    if (!evidence.length) return previousField
+
+    const sameEvidence = (
+      left: { value: string; source?: DraftField<string>['source'] },
+      right: { value: string; source?: DraftField<string>['source'] },
+    ) =>
+      left.value === right.value &&
+      JSON.stringify(left.source ?? null) ===
+        JSON.stringify(right.source ?? null)
+    const alternatives = [
+      ...(previousField.alternatives ?? []),
+      ...(nextField.alternatives ?? []),
+      ...evidence,
+    ].filter(
+      (alternative, index, all) =>
+        all.findIndex((other) => sameEvidence(alternative, other)) === index,
+    )
+    const previousAlternatives = reviewedField.alternatives ?? []
+    const incomingAlternatives = [
+      ...(nextField.alternatives ?? []),
+      ...evidence,
+    ].filter(
+      (alternative, index, all) =>
+        all.findIndex((other) => sameEvidence(alternative, other)) === index,
+    )
+    const confirmationMarker = reviewedField.pdfEvidence
+    const selectedEvidence =
+      reviewedField.value !== undefined && reviewedField.source
+        ? { value: reviewedField.value, source: reviewedField.source }
+        : undefined
+    const hasReviewReceipt = Boolean(
+      !reviewedField.competingEvidence &&
+      ((confirmationMarker &&
+        previousAlternatives.some((alternative) =>
+          sameEvidence(confirmationMarker, alternative),
+        )) ||
+        (selectedEvidence &&
+          previousAlternatives.some((alternative) =>
+            sameEvidence(selectedEvidence, alternative),
+          ))),
+    )
+    const sameCompleteEvidenceSet =
+      previousAlternatives.length === incomingAlternatives.length &&
+      incomingAlternatives.every((item) =>
+        previousAlternatives.some((alternative) =>
+          sameEvidence(item, alternative),
+        ),
+      )
+    const evidenceAlreadyReviewed = hasReviewReceipt && sameCompleteEvidenceSet
+    const { latestEvidenceMissing: _latestEvidenceMissing, ...rest } =
+      previousField
+
+    if (evidenceAlreadyReviewed) return { ...rest, alternatives }
+
+    const reviewEvidence =
+      evidence.find(
+        (item) =>
+          !previousAlternatives.some((alternative) =>
+            sameEvidence(item, alternative),
+          ),
+      ) ?? evidence[0]!
+    const history = [...(previousField.competingEvidenceHistory ?? [])]
+    if (
+      previousField.competingEvidence &&
+      !sameEvidence(previousField.competingEvidence, reviewEvidence) &&
+      !history.some((item) =>
+        sameEvidence(previousField.competingEvidence!, item),
+      )
+    )
+      history.push(previousField.competingEvidence)
+    return {
+      ...rest,
+      alternatives,
+      pdfEvidence: reviewEvidence,
+      ...(history.length ? { competingEvidenceHistory: history } : {}),
+      competingEvidence: reviewEvidence,
+    }
+  }
   let prior = current
   if (current && sameDocument) {
     const sameIdentity = Boolean(
@@ -162,7 +295,7 @@ export function reconcileInvoiceDefaults(
         : current.issueDate,
       seller: {
         ...current.seller,
-        countryCode: exposesEvidence(
+        countryCode: exposesCountryEvidence(
           extracted.seller.countryCode,
           current.seller.countryCode,
         )
@@ -171,7 +304,7 @@ export function reconcileInvoiceDefaults(
       },
       buyer: {
         ...current.buyer,
-        countryCode: exposesEvidence(
+        countryCode: exposesCountryEvidence(
           extracted.buyer.countryCode,
           current.buyer.countryCode,
         )
@@ -189,5 +322,53 @@ export function reconcileInvoiceDefaults(
   const next = keepDate
     ? { ...extracted, issueDate: current.issueDate }
     : extracted
-  return applyInvoiceDefaults(reconcileExtraction(next, prior), settings, today)
+  const reconciled = reconcileExtraction(next, prior)
+  if (current && sameDocument) {
+    for (const role of ['seller', 'buyer'] as const) {
+      const reviewedField = current[role].countryCode
+      const nextField = extracted[role].countryCode
+      const mergedField = reconciled[role].countryCode
+      const unchangedConfirmedPrimary = Boolean(
+        reviewedField.status === 'user-confirmed' &&
+        !reviewedField.competingEvidence &&
+        reviewedField.value !== undefined &&
+        reviewedField.value === nextField.value &&
+        reviewedField.extractedValue === nextField.value &&
+        reviewedField.source &&
+        nextField.source &&
+        JSON.stringify(reviewedField.source) ===
+          JSON.stringify(nextField.source) &&
+        reviewedField.pdfEvidence &&
+        reviewedField.pdfEvidence.value !== reviewedField.value,
+      )
+      const reconciledCountry = unchangedConfirmedPrimary
+        ? (() => {
+            const {
+              competingEvidence: _competingEvidence,
+              competingEvidenceHistory: _competingEvidenceHistory,
+              latestEvidenceMissing: _latestEvidenceMissing,
+              ...rest
+            } = mergedField
+            return {
+              ...rest,
+              ...(reviewedField.pdfEvidence
+                ? { pdfEvidence: reviewedField.pdfEvidence }
+                : {}),
+              ...(reviewedField.competingEvidenceHistory?.length
+                ? {
+                    competingEvidenceHistory:
+                      reviewedField.competingEvidenceHistory,
+                  }
+                : {}),
+            }
+          })()
+        : mergedField
+      reconciled[role].countryCode = surfaceUnresolvedCountryEvidence(
+        reconciledCountry,
+        nextField,
+        reviewedField,
+      )
+    }
+  }
+  return applyInvoiceDefaults(reconciled, settings, today)
 }

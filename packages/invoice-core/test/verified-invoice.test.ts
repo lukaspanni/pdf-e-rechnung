@@ -63,6 +63,31 @@ describe('verifyInvoiceDraft', () => {
     ])
   })
 
+  it('blocks export until unresolved country evidence is explicitly confirmed', () => {
+    const draft = reviewedProfileDraft()
+    for (const field of [
+      ...Object.values(draft.seller),
+      draft.payment.iban,
+      draft.payment.bic,
+    ])
+      if (field) delete field.origin
+    draft.seller.countryCode.competingEvidence = {
+      value: 'Country: Freedonia',
+      source: {
+        page: 1,
+        sourceText: 'Country: Freedonia',
+        sourceItemIds: ['unknown-country'],
+      },
+    }
+
+    expect(() => verifyInvoiceDraft(withPaymentReview(draft))).toThrow(
+      'Neue PDF-Angaben müssen geprüft werden.',
+    )
+
+    draft.seller.countryCode = confirmDraftField(draft.seller.countryCode)
+    expect(() => verifyInvoiceDraft(withPaymentReview(draft))).not.toThrow()
+  })
+
   it('requires actual terms or a date for positive payable without breaking legacy parsing', () => {
     const draft = reviewedProfileDraft()
     draft.dueDate = { status: 'missing' }

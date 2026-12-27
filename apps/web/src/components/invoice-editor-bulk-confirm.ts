@@ -228,6 +228,22 @@ function isSpecialReviewPath(path: string): boolean {
   )
 }
 
+function requiresIndividualCountryReview(
+  path: string,
+  field: DraftField<unknown>,
+): boolean {
+  const isPartyCountry =
+    path === 'seller.countryCode' || path === 'buyer.countryCode'
+  return (
+    isPartyCountry &&
+    ((field.origin === 'settings-default' &&
+      field.status === 'profile-suggested') ||
+      field.status === 'uncertain' ||
+      field.status === 'extracted' ||
+      Boolean(field.alternatives?.length))
+  )
+}
+
 function isBulkReviewablePath(path: string, draft: InvoiceDraft): boolean {
   if (isSpecialReviewPath(path)) return false
 
@@ -303,6 +319,7 @@ function eligibleBulkConfirmationPathSet({
       !fieldNeedsReview(path, field) ||
       !hasValue(field.value) ||
       field.origin === 'settings-profile' ||
+      requiresIndividualCountryReview(path, field) ||
       field.competingEvidence ||
       field.latestEvidenceMissing ||
       hasBlockingValidationIssue(path, validationIssues)

@@ -5,7 +5,9 @@ import {
   refreshPaymentConditions,
   tombstoneDisposition,
 } from '@app/invoice-core'
+import { applyAddress } from './address-draft'
 import { reconcileSummary } from './summary-reconciliation'
+import { field, fieldWithAlternatives } from './draft-fields'
 import type { DraftField, InvoiceDraft } from '@app/invoice-core'
 import type { ExtractedLine } from './line-items'
 import type {
@@ -14,49 +16,6 @@ import type {
   ExtractionRunResult,
   InvoiceExtractionCandidates,
 } from './contracts'
-
-function field<T>(item?: ExtractedValue<T>): DraftField<T> {
-  return item
-    ? {
-        value: item.value,
-        extractedValue: item.value,
-        originalExtractedValue: item.value,
-        extractionMethod: 'deterministic',
-        confidence: item.certainty,
-        status: item.certainty === 'high' ? 'extracted' : 'uncertain',
-        source: {
-          page: item.page,
-          sourceText: item.sourceText,
-          sourceItemIds: item.sourceItemIds,
-          ...(item.textSegments ? { textSegments: item.textSegments } : {}),
-          ...(item.boundingBox ? { boundingBox: item.boundingBox } : {}),
-          ...(item.label ? { label: item.label } : {}),
-          ...(item.provenance ? { provenance: item.provenance } : {}),
-          ...(item.alternateLocations?.length
-            ? { fragments: item.alternateLocations }
-            : {}),
-        },
-      }
-    : { status: 'missing' }
-}
-
-/** Keep other readings available to the reviewer with their own PDF evidence. */
-function fieldWithAlternatives<T>(
-  items: ReadonlyArray<ExtractedValue<T>>,
-): DraftField<T> {
-  const [selected, ...others] = items
-  const result = field(selected)
-  if (others.length)
-    result.alternatives = others.map((item) => {
-      const source = field(item).source
-      return {
-        value: item.value,
-        ...(item.label ? { label: item.label } : {}),
-        ...(source ? { source } : {}),
-      }
-    })
-  return result
-}
 
 function amountField(
   candidates: Array<ExtractedValue<ExtractedAmount>>,
@@ -80,56 +39,6 @@ function amountField(
     },
   }))
   return result
-}
-
-function applyAddress(
-  target: InvoiceDraft['seller'] | InvoiceDraft['buyer'],
-  blocks: ReadonlyArray<ExtractedValue<Array<string>>>,
-) {
-  const [first, ...others] = blocks
-  const block =
-    first && blocks.length > 1
-      ? { ...first, certainty: 'low' as const }
-      : first
-  if (!block) return
-  const parts = (item: ExtractedValue<Array<string>>) => {
-    const [name, ...address] = item.value
-    const city = address.at(-1)?.match(/^(\d{4,6})\s+(.+)/)
-    return {
-      name,
-      street: address.slice(0, -1).join(', '),
-      postalCode: city?.[1],
-      city: city?.[2],
-      countryCode: item.addressCountryCode,
-    }
-  }
-  const selected = parts(block)
-  for (const key of [
-    'name',
-    'street',
-    'postalCode',
-    'city',
-    'countryCode',
-  ] as const) {
-    const value = selected[key]
-    if (!value) continue
-    const alternatives = others.flatMap((item) => {
-      const alternative = parts(item)[key]
-      return alternative && alternative !== value
-        ? [{ ...item, value: alternative }]
-        : []
-    })
-    target[key] = fieldWithAlternatives([
-      {
-        ...block,
-        value,
-        ...(key === 'countryCode' && block.certainty === 'high'
-          ? { certainty: 'medium' as const }
-          : {}),
-      },
-      ...alternatives,
-    ])
-  }
 }
 
 /** Maps configured extraction evidence into an intentionally incomplete review draft. */

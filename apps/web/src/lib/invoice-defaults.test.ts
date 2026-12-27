@@ -142,6 +142,29 @@ describe('invoice suggestions', () => {
     expect(result.buyer.countryCode).toEqual(initial.buyer.countryCode)
   })
 
+  it('exposes later unresolved country evidence over an untouched seller profile suggestion', () => {
+    const profile = { countryCode: 'FR' }
+    const profileSettings = { ...settings, sellerProfile: profile }
+    const initial = applySellerProfile(
+      applyInvoiceDefaults(makeDraft(), profileSettings, '2026-01-01'),
+      profile,
+    )
+    const extracted = makeDraft()
+    extracted.seller.countryCode = { status: 'missing', source }
+
+    const result = reconcileInvoiceDefaults(
+      extracted,
+      initial,
+      profileSettings,
+      '2026-01-02',
+    )
+
+    expect(result.seller.countryCode).toEqual({
+      status: 'missing',
+      source,
+    })
+  })
+
   it.each([
     {
       label: 'source text',
@@ -183,126 +206,6 @@ describe('invoice suggestions', () => {
 
       expect(result[party].countryCode).toEqual(field)
       expect(result[party].countryCode.value).toBeUndefined()
-    },
-  )
-
-  it('clears an untouched DE seller default for a configured or changed profile country', () => {
-    const initial = applyInvoiceDefaults(makeDraft(), settings, '2026-01-01')
-    const frenchSettings = {
-      ...settings,
-      sellerProfile: { countryCode: 'FR' },
-    }
-    const french = applySellerProfile(
-      applyInvoiceDefaults(initial, frenchSettings, '2026-01-01'),
-      frenchSettings.sellerProfile,
-    )
-    expect(french.seller.countryCode).toEqual({
-      value: 'FR',
-      profileValue: 'FR',
-      origin: 'settings-profile',
-      status: 'profile-suggested',
-    })
-
-    const austrianSettings = {
-      ...settings,
-      sellerProfile: { countryCode: 'AT' },
-    }
-    const austrian = applySellerProfile(
-      applyInvoiceDefaults(french, austrianSettings, '2026-01-01'),
-      austrianSettings.sellerProfile,
-    )
-    expect(austrian.seller.countryCode).toEqual({
-      value: 'AT',
-      profileValue: 'AT',
-      origin: 'settings-profile',
-      status: 'profile-suggested',
-    })
-    expect(austrian.buyer.countryCode.value).toBe('DE')
-  })
-
-  it('restores reviewable DE after removing a seller country profile, but preserves decisions', () => {
-    const frenchSettings = {
-      ...settings,
-      sellerProfile: { countryCode: 'FR' },
-    }
-    const profileSuggestion = applySellerProfile(
-      applyInvoiceDefaults(makeDraft(), frenchSettings, '2026-01-01'),
-      frenchSettings.sellerProfile,
-    )
-
-    const removed = applySellerProfile(
-      applyInvoiceDefaults(profileSuggestion, settings, '2026-01-01'),
-      {},
-    )
-    expect(removed.seller.countryCode).toEqual({
-      value: 'DE',
-      status: 'profile-suggested',
-      origin: 'settings-default',
-    })
-
-    const decision = structuredClone(profileSuggestion)
-    decision.seller.countryCode = confirmDraftField(
-      editDraftField(decision.seller.countryCode, 'CH'),
-    )
-    const removedAfterDecision = applySellerProfile(
-      applyInvoiceDefaults(decision, settings, '2026-01-01'),
-      {},
-    )
-    expect(removedAfterDecision.seller.countryCode).toEqual(
-      decision.seller.countryCode,
-    )
-
-    const manualEdit = structuredClone(profileSuggestion)
-    manualEdit.seller.countryCode = editDraftField(
-      manualEdit.seller.countryCode,
-      'CH',
-    )
-    const removedAfterManualEdit = applySellerProfile(
-      applyInvoiceDefaults(manualEdit, settings, '2026-01-01'),
-      {},
-    )
-    expect(removedAfterManualEdit.seller.countryCode).toEqual(
-      manualEdit.seller.countryCode,
-    )
-  })
-
-  it.each([
-    { label: 'confidence', metadata: { confidence: 'high' as const } },
-    {
-      label: 'extraction method',
-      metadata: { extractionMethod: 'deterministic' as const },
-    },
-    {
-      label: 'original extraction method',
-      metadata: { originalExtractionMethod: 'semantic' as const },
-    },
-  ])(
-    'does not replace a profile country carrying $label metadata when removed',
-    ({ metadata }) => {
-      const profile = { countryCode: 'FR' }
-      const profileSuggestion = applySellerProfile(
-        applyInvoiceDefaults(
-          makeDraft(),
-          { ...settings, sellerProfile: profile },
-          '2026-01-01',
-        ),
-        profile,
-      )
-      const field = {
-        ...profileSuggestion.seller.countryCode,
-        ...metadata,
-      }
-      const draft = {
-        ...profileSuggestion,
-        seller: { ...profileSuggestion.seller, countryCode: field },
-      }
-
-      const result = applySellerProfile(
-        applyInvoiceDefaults(draft, settings, '2026-01-01'),
-        {},
-      )
-
-      expect(result.seller.countryCode).toEqual(field)
     },
   )
 

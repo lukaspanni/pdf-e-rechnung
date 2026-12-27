@@ -245,6 +245,76 @@ describe('bulk confirmation eligibility', () => {
     expect(draft.zeroVatReviewBinding).toBeUndefined()
   })
 
+  it('keeps unevidenced seller and buyer country defaults out of bulk confirmation', () => {
+    const draft = createInvoiceDraft()
+    draft.seller.name = { value: 'Seller GmbH', status: 'extracted' }
+    draft.buyer.name = { value: 'Buyer GmbH', status: 'extracted' }
+    draft.seller.countryCode = {
+      value: 'DE',
+      status: 'profile-suggested',
+      origin: 'settings-default',
+    }
+    draft.buyer.countryCode = {
+      value: 'DE',
+      status: 'profile-suggested',
+      origin: 'settings-default',
+    }
+
+    expect(
+      eligibleBulkConfirmationPaths({
+        draft,
+        candidates: candidates(
+          ['seller.name', draft.seller.name],
+          ['seller.countryCode', draft.seller.countryCode],
+          ['buyer.name', draft.buyer.name],
+          ['buyer.countryCode', draft.buyer.countryCode],
+        ),
+      }),
+    ).toEqual(['seller.name', 'buyer.name'])
+  })
+
+  it('requires individual confirmation for extracted or alternative country readings', () => {
+    const draft = createInvoiceDraft()
+    draft.seller.name = { value: 'Seller GmbH', status: 'extracted' }
+    draft.buyer.name = { value: 'Buyer GmbH', status: 'extracted' }
+    draft.seller.countryCode = {
+      value: 'IN',
+      status: 'uncertain',
+      source: { page: 1, sourceText: 'IN', sourceItemIds: ['seller-country'] },
+    }
+    draft.buyer.countryCode = {
+      value: 'NL',
+      status: 'uncertain',
+      source: {
+        page: 1,
+        sourceText: 'NL / FR',
+        sourceItemIds: ['buyer-country'],
+      },
+      alternatives: [
+        {
+          value: 'FR',
+          source: {
+            page: 1,
+            sourceText: 'FR',
+            sourceItemIds: ['buyer-country-alt'],
+          },
+        },
+      ],
+    }
+
+    expect(
+      eligibleBulkConfirmationPaths({
+        draft,
+        candidates: candidates(
+          ['seller.name', draft.seller.name],
+          ['seller.countryCode', draft.seller.countryCode],
+          ['buyer.name', draft.buyer.name],
+          ['buyer.countryCode', draft.buyer.countryCode],
+        ),
+      }),
+    ).toEqual(['seller.name', 'buyer.name'])
+  })
+
   it('skips hidden and reconciliation-required lines and VAT groups', () => {
     const draft = createInvoiceDraft()
     const line = {

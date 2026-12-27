@@ -402,6 +402,7 @@ export function InvoiceEditor({
           bind,
           update,
           applyUpdate,
+          chooseAlternative,
           getBulkConfirmationControl,
         }}
       />
