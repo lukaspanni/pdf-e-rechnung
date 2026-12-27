@@ -26,19 +26,29 @@ function genuinelyMissing<T>(field: DraftField<T>): boolean {
   )
 }
 
-function suggest<T>(field: DraftField<T>, value: T | null): DraftField<T> {
-  if (
-    field.origin === 'settings-default' &&
+function untouchedSuggestion<T>(
+  field: DraftField<T>,
+  origin: 'settings-profile' | 'settings-default',
+): boolean {
+  return (
+    field.origin === origin &&
     field.status === 'profile-suggested' &&
     field.extractedValue === undefined &&
     field.originalExtractedValue === undefined &&
+    !field.extractionMethod &&
+    !field.originalExtractionMethod &&
+    !field.confidence &&
     !field.source &&
     !field.pdfEvidence &&
     !field.competingEvidence &&
     !field.competingEvidenceHistory?.length &&
     !field.alternatives?.length &&
     !field.latestEvidenceMissing
-  ) {
+  )
+}
+
+function suggest<T>(field: DraftField<T>, value: T | null): DraftField<T> {
+  if (untouchedSuggestion(field, 'settings-default')) {
     return value === null
       ? { status: 'missing' }
       : { value, status: 'profile-suggested', origin: 'settings-default' }
@@ -55,11 +65,31 @@ export function applyInvoiceDefaults(
   today: string,
 ): InvoiceDraft {
   const defaults = settings.lineDefaults ?? defaultLineDefaults
+  const sellerCountryProfile = settings.sellerProfile?.countryCode?.trim()
+  const sellerCountry = draft.seller.countryCode
+  const sellerCountryWithoutRemovedProfile =
+    !sellerCountryProfile &&
+    untouchedSuggestion(sellerCountry, 'settings-profile')
+      ? { status: 'missing' as const }
+      : sellerCountry
   return {
     ...draft,
     issueDate: genuinelyMissing(draft.issueDate)
       ? suggest(draft.issueDate, today)
       : draft.issueDate,
+    seller: {
+      ...draft.seller,
+      // Let the configured seller profile supply its own suggestion after
+      // defaults are applied; never let an untouched DE suggestion block it.
+      countryCode: suggest(
+        sellerCountryWithoutRemovedProfile,
+        sellerCountryProfile ? null : 'DE',
+      ),
+    },
+    buyer: {
+      ...draft.buyer,
+      countryCode: suggest(draft.buyer.countryCode, 'DE'),
+    },
     lines: draft.lines.map((line) => ({
       ...line,
       unitCode: suggest(line.unitCode, defaults.unitCode),
@@ -130,6 +160,24 @@ export function reconcileInvoiceDefaults(
       issueDate: exposesEvidence(extracted.issueDate, current.issueDate)
         ? extracted.issueDate
         : current.issueDate,
+      seller: {
+        ...current.seller,
+        countryCode: exposesEvidence(
+          extracted.seller.countryCode,
+          current.seller.countryCode,
+        )
+          ? extracted.seller.countryCode
+          : current.seller.countryCode,
+      },
+      buyer: {
+        ...current.buyer,
+        countryCode: exposesEvidence(
+          extracted.buyer.countryCode,
+          current.buyer.countryCode,
+        )
+          ? extracted.buyer.countryCode
+          : current.buyer.countryCode,
+      },
       lines,
     }
   }

@@ -129,7 +129,13 @@ describe('invoice defaults in the workspace', () => {
       screen.getAllByText(
         'Standardwert aus Einstellungen – nicht aus PDF – prüfen',
       ),
-    ).toHaveLength(2)
+    ).toHaveLength(4)
+    expect(container.querySelector('#invoice-seller-countryCode')).toHaveValue(
+      'DE',
+    )
+    expect(container.querySelector('#invoice-buyer-countryCode')).toHaveValue(
+      'DE',
+    )
     expect(
       screen.getByRole('button', { name: 'ZUGFeRD herunterladen' }),
     ).toBeDisabled()

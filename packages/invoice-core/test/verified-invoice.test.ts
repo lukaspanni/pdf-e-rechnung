@@ -30,6 +30,39 @@ const withPaymentReview = (draft: InvoiceDraft, payable = 35700) =>
   })
 
 describe('verifyInvoiceDraft', () => {
+  it('explains that invoice party countries require an ISO code', () => {
+    const draft = reviewedProfileDraft()
+    draft.seller.countryCode = {
+      value: 'Deutschland',
+      status: 'user-edited',
+    }
+    draft.buyer.countryCode = {
+      value: 'Deutschland',
+      status: 'user-edited',
+    }
+
+    expect(
+      validateInvoiceDraft(draft).filter(
+        (issue) =>
+          issue.path === 'seller.countryCode' ||
+          issue.path === 'buyer.countryCode',
+      ),
+    ).toEqual([
+      {
+        path: 'seller.countryCode',
+        message:
+          'Bitte den zweistelligen ISO-Ländercode eingeben (z. B. DE statt Deutschland).',
+        severity: 'error',
+      },
+      {
+        path: 'buyer.countryCode',
+        message:
+          'Bitte den zweistelligen ISO-Ländercode eingeben (z. B. DE statt Deutschland).',
+        severity: 'error',
+      },
+    ])
+  })
+
   it('requires actual terms or a date for positive payable without breaking legacy parsing', () => {
     const draft = reviewedProfileDraft()
     draft.dueDate = { status: 'missing' }
