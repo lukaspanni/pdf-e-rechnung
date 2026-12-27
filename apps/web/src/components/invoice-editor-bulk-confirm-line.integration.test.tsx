@@ -16,10 +16,10 @@ function line(description: string): InvoiceDraft['lines'][number] {
   }
 }
 
-function confirmLines(count: number) {
+function confirmLines(position: number, count = 1) {
   fireEvent.click(
     screen.getByRole('button', {
-      name: `Prüfbare Felder in Rechnungspositionen bestätigen: ${count}`,
+      name: `Prüfbare Felder in Position ${position} bestätigen: ${count}`,
     }),
   )
 }
@@ -31,6 +31,51 @@ function completedLine(index: number) {
 }
 
 describe('bulk-confirmed line checklist attribution', () => {
+  it('confirms only the selected position', () => {
+    const initial = createInvoiceDraft()
+    const second = line('Second')
+    second.quantity = { value: 2, status: 'extracted' }
+    initial.lines = [line('First'), second]
+    let updated = initial
+    function Editor() {
+      const [draft, setDraft] = useState(initial)
+      return (
+        <InvoiceEditor
+          draft={draft}
+          onChange={(next) => {
+            updated = next
+            setDraft(next)
+          }}
+        />
+      )
+    }
+    render(<Editor />)
+
+    expect(
+      screen.getByRole('button', {
+        name: 'Prüfbare Felder in Position 1 bestätigen: 1',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', {
+        name: 'Prüfbare Felder in Position 2 bestätigen: 2',
+      }),
+    ).toBeInTheDocument()
+
+    confirmLines(2, 2)
+
+    expect(updated.lines.map((item) => item.description.status)).toEqual([
+      'extracted',
+      'user-confirmed',
+    ])
+    expect(updated.lines.map((item) => item.quantity.status)).toEqual([
+      'user-confirmed',
+      'user-confirmed',
+    ])
+    expect(completedLine(1)).not.toBeInTheDocument()
+    expect(completedLine(2)).toBeInTheDocument()
+  })
+
   it('records an unanchored line after the confirmed update is cloned', () => {
     const initial = createInvoiceDraft()
     initial.lines = [line('Unanchored')]
@@ -81,11 +126,11 @@ describe('bulk-confirmed line checklist attribution', () => {
     }
     render(<Editor />)
 
-    confirmLines(2)
+    confirmLines(1)
 
     expect(updated.lines.map((item) => item.description.status)).toEqual([
       'user-confirmed',
-      'user-confirmed',
+      'extracted',
     ])
     expect(completedLine(1)).not.toBeInTheDocument()
     expect(completedLine(2)).not.toBeInTheDocument()
@@ -197,7 +242,7 @@ describe('bulk-confirmed line checklist attribution', () => {
     }
     render(<Editor />)
 
-    confirmLines(2)
+    confirmLines(1)
 
     expect(completedLine(1)).not.toBeInTheDocument()
     expect(completedLine(2)).not.toBeInTheDocument()
@@ -236,9 +281,13 @@ describe('bulk-confirmed line checklist attribution', () => {
       }
       render(<Editor />)
 
-      confirmLines(2)
+      confirmLines(1)
 
-      expect(updated.lines[0]?.description.status).toBe('user-confirmed')
+      expect(updated.lines.map((item) => item.description.status)).toEqual(
+        change === 'reorder'
+          ? ['extracted', 'user-confirmed']
+          : ['user-confirmed', 'extracted'],
+      )
       expect(completedLine(1)).not.toBeInTheDocument()
       expect(completedLine(2)).not.toBeInTheDocument()
     },
@@ -280,7 +329,7 @@ describe('bulk-confirmed line checklist attribution', () => {
       <InvoiceEditor draft={initial} onChange={onChange} onUpdate={onUpdate} />,
     )
 
-    confirmLines(2)
+    confirmLines(1)
     const reordered = structuredClone(initial)
     reordered.lines.reverse()
     const update = updates[0]

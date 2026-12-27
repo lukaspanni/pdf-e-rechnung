@@ -1,6 +1,5 @@
 import {
   confirmDraftField,
-  effectiveInvoiceLines,
   paymentAnchorIssue,
   retainedVatCopyConflict,
   reviewedInvoiceDate,
@@ -28,18 +27,58 @@ export type BulkConfirmSection =
   | 'totals'
   | 'payment'
 
-export type BulkConfirmationPlan = {
+export type BulkConfirmNonLineSection = Exclude<BulkConfirmSection, 'lines'>
+
+type BulkConfirmationPlanFields = {
   sourceDraft: InvoiceDraft
   sourceLines: InvoiceDraft['lines']
   sourceLineFingerprints: Array<string>
-  section: BulkConfirmSection
   snapshots: Array<{ path: string; fingerprint: string }>
   sectionFingerprint?: string
 }
 
-export function bulkConfirmationCandidates(
+export type BulkConfirmationPlan = BulkConfirmationPlanFields &
+  BulkConfirmationTarget
+
+export type BulkConfirmationTarget =
+  | { section: 'lines'; lineIndex: number }
+  | { section: BulkConfirmNonLineSection }
+
+type BulkConfirmationEvaluationInput = {
+  draft: InvoiceDraft
+  validationIssues: ReadonlyArray<DraftValidationIssue>
+} & BulkConfirmationTarget
+
+function isValidLineIndex(
+  draft: InvoiceDraft,
+  lineIndex: number | undefined,
+): lineIndex is number {
+  return (
+    lineIndex !== undefined &&
+    Number.isSafeInteger(lineIndex) &&
+    lineIndex >= 0 &&
+    lineIndex < draft.lines.length
+  )
+}
+
+function isVisibleInvoiceLine(draft: InvoiceDraft, index: number): boolean {
+  const line = draft.lines[index]
+  if (!line) return false
+  const page = line.occurrence?.page
+  // Mirrors invoice-core's effectiveInvoiceLines copy-page rule.
+  // Inline lookup avoids scanning every line for each scoped control.
+  return (
+    page === undefined ||
+    !draft.duplicatePageProposals?.some(
+      (proposal) => proposal.decision !== 'kept' && proposal.copyPage === page,
+    )
+  )
+}
+
+function buildBulkConfirmationCandidates(
   draft: InvoiceDraft,
   section: BulkConfirmSection,
+  lineIndex: number | undefined,
 ): Array<BulkConfirmationCandidate> {
   const candidates: Array<BulkConfirmationCandidate> = []
   const add = <T>(path: string, field: DraftField<T> | undefined) => {
@@ -70,9 +109,8 @@ export function bulkConfirmationCandidates(
       add('buyer.countryCode', draft.buyer.countryCode)
       break
     case 'lines': {
-      const visibleLines = new Set(effectiveInvoiceLines(draft))
-      draft.lines.forEach((line, index) => {
-        if (!visibleLines.has(line)) return
+      const addLine = (line: InvoiceDraft['lines'][number], index: number) => {
+        if (!isVisibleInvoiceLine(draft, index)) return
         add(`lines.${index}.description`, line.description)
         add(`lines.${index}.quantity`, line.quantity)
         add(`lines.${index}.unitCode`, line.unitCode)
@@ -80,7 +118,13 @@ export function bulkConfirmationCandidates(
         add(`lines.${index}.priceBasisQuantity`, line.priceBasisQuantity)
         add(`lines.${index}.netAmountMinor`, line.netAmountMinor)
         add(`lines.${index}.vatRateBasisPoints`, line.vatRateBasisPoints)
-      })
+      }
+      if (lineIndex !== undefined) {
+        const line = draft.lines[lineIndex]
+        if (line) addLine(line, lineIndex)
+      } else {
+        draft.lines.forEach(addLine)
+      }
       break
     }
     case 'vatBreakdown':
@@ -122,6 +166,24 @@ export function bulkConfirmationCandidates(
   }
 
   return candidates
+}
+
+export function bulkConfirmationCandidates(
+  draft: InvoiceDraft,
+  section: BulkConfirmNonLineSection,
+): Array<BulkConfirmationCandidate>
+export function bulkConfirmationCandidates(
+  draft: InvoiceDraft,
+  section: 'lines',
+  lineIndex: number,
+): Array<BulkConfirmationCandidate>
+export function bulkConfirmationCandidates(
+  draft: InvoiceDraft,
+  section: BulkConfirmSection,
+  lineIndex?: number,
+): Array<BulkConfirmationCandidate> {
+  if (section === 'lines' && !isValidLineIndex(draft, lineIndex)) return []
+  return buildBulkConfirmationCandidates(draft, section, lineIndex)
 }
 
 const safetyReviewPaths = new Set([
@@ -171,10 +233,11 @@ function isBulkReviewablePath(path: string, draft: InvoiceDraft): boolean {
 
   const lineMatch = /^lines\.(\d+)\./.exec(path)
   if (lineMatch) {
-    const line = draft.lines[Number(lineMatch[1])]
+    const index = Number(lineMatch[1])
+    const line = draft.lines[index]
     if (
       !line ||
-      !effectiveInvoiceLines(draft).includes(line) ||
+      !isVisibleInvoiceLine(draft, index) ||
       line.reconciliationRequired
     )
       return false
@@ -218,7 +281,7 @@ function isBulkReviewablePath(path: string, draft: InvoiceDraft): boolean {
  * bulk-confirm action. Call with paths derived from the current draft; this
  * helper never changes fields or satisfies invoice-level safety reviews.
  */
-export function eligibleBulkConfirmationPaths({
+function eligibleBulkConfirmationPathSet({
   draft,
   candidates,
   validationIssues: suppliedValidationIssues,
@@ -226,7 +289,7 @@ export function eligibleBulkConfirmationPaths({
   draft: InvoiceDraft
   candidates: ReadonlyArray<BulkConfirmationCandidate>
   validationIssues?: ReadonlyArray<DraftValidationIssue>
-}): Array<string> {
+}): Set<string> {
   const eligible = new Set<string>()
   const validationIssues =
     suppliedValidationIssues ?? validateInvoiceDraft(draft)
@@ -249,27 +312,55 @@ export function eligibleBulkConfirmationPaths({
     eligible.add(path)
   }
 
-  return [...eligible]
+  return eligible
 }
 
-export function createBulkConfirmationPlan({
-  draft,
-  section,
-  validationIssues,
-}: {
+export function eligibleBulkConfirmationPaths(input: {
   draft: InvoiceDraft
-  section: BulkConfirmSection
-  validationIssues: ReadonlyArray<DraftValidationIssue>
-}): BulkConfirmationPlan {
-  const candidates = bulkConfirmationCandidates(draft, section)
-  const eligible = new Set(
-    eligibleBulkConfirmationPaths({ draft, candidates, validationIssues }),
-  )
+  candidates: ReadonlyArray<BulkConfirmationCandidate>
+  validationIssues?: ReadonlyArray<DraftValidationIssue>
+}): Array<string> {
+  return [...eligibleBulkConfirmationPathSet(input)]
+}
+
+export function eligibleBulkConfirmationCount(
+  input: BulkConfirmationEvaluationInput,
+): number {
+  const { draft, section, validationIssues } = input
+  const candidates =
+    section === 'lines'
+      ? bulkConfirmationCandidates(draft, 'lines', input.lineIndex)
+      : bulkConfirmationCandidates(draft, section)
+  return eligibleBulkConfirmationPathSet({
+    draft,
+    candidates,
+    validationIssues,
+  }).size
+}
+
+export function createBulkConfirmationPlan(
+  input: BulkConfirmationEvaluationInput,
+): BulkConfirmationPlan | undefined {
+  const { draft, section, validationIssues } = input
+  if (section === 'lines' && !isValidLineIndex(draft, input.lineIndex))
+    return undefined
+
+  const candidates =
+    section === 'lines'
+      ? bulkConfirmationCandidates(draft, 'lines', input.lineIndex)
+      : bulkConfirmationCandidates(draft, section)
+  const eligible = eligibleBulkConfirmationPathSet({
+    draft,
+    candidates,
+    validationIssues,
+  })
   return {
     sourceDraft: draft,
     sourceLines: [...draft.lines],
     sourceLineFingerprints: draft.lines.map((line) => JSON.stringify(line)),
-    section,
+    ...(section === 'lines'
+      ? { section, lineIndex: input.lineIndex }
+      : { section }),
     snapshots: candidates.flatMap(({ path, field }) =>
       eligible.has(path) ? [{ path, fingerprint: JSON.stringify(field) }] : [],
     ),
@@ -301,7 +392,11 @@ export function confirmBulkSection({
   )
     return { draft, confirmedPaths: [] }
 
-  const candidates = bulkConfirmationCandidates(draft, plan.section)
+  // Resolve remapped paths against all current lines; plans themselves stay scoped.
+  const candidates =
+    plan.section === 'lines'
+      ? buildBulkConfirmationCandidates(draft, 'lines', undefined)
+      : bulkConfirmationCandidates(draft, plan.section)
   const snapshots = plan.snapshots.flatMap((snapshot) => {
     const path =
       plan.section === 'lines'
@@ -323,7 +418,7 @@ export function confirmBulkSection({
 
   const confirmed = new Set(confirmedPaths)
   const next = structuredClone(draft)
-  for (const candidate of candidates) {
+  for (const candidate of snapshots) {
     if (!confirmed.has(candidate.path)) continue
     const location = draftFieldLocation(next, candidate.path)
     if (location)

@@ -1,13 +1,158 @@
 import { describe, expect, it } from 'vitest'
-import { createInvoiceDraft } from '@app/invoice-core'
-import { eligibleBulkConfirmationPaths } from './invoice-editor-bulk-confirm'
-import type { DraftField } from '@app/invoice-core'
+import { createInvoiceDraft, effectiveInvoiceLines } from '@app/invoice-core'
+import {
+  bulkConfirmationCandidates,
+  createBulkConfirmationPlan,
+  eligibleBulkConfirmationCount,
+  eligibleBulkConfirmationPaths,
+} from './invoice-editor-bulk-confirm'
+import type { DraftField, InvoiceDraft } from '@app/invoice-core'
 
 const candidates = (
   ...fields: Array<[string, DraftField<unknown> | undefined]>
 ) => fields.flatMap(([path, field]) => (field ? [{ path, field }] : []))
 
 describe('bulk confirmation eligibility', () => {
+  it('fails closed when a line target is missing or out of range', () => {
+    const draft = createInvoiceDraft()
+    draft.lines = [
+      {
+        description: { value: 'Line A', status: 'extracted' },
+        quantity: { value: 1, status: 'user-confirmed' },
+        unitCode: { value: 'C62', status: 'user-confirmed' },
+        unitPriceMinor: { value: 100, status: 'user-confirmed' },
+        netAmountMinor: { value: 100, status: 'user-confirmed' },
+        vatRateBasisPoints: { value: 1900, status: 'user-confirmed' },
+      },
+    ]
+
+    // @ts-expect-error runtime defense: line candidate lookup requires a target
+    expect(bulkConfirmationCandidates(draft, 'lines')).toEqual([])
+    expect(bulkConfirmationCandidates(draft, 'lines', 1)).toEqual([])
+
+    // @ts-expect-error runtime defense: line plans require a target index
+    const unscopedPlan = createBulkConfirmationPlan({
+      draft,
+      section: 'lines',
+      validationIssues: [],
+    })
+    expect(unscopedPlan).toBeUndefined()
+    expect(
+      createBulkConfirmationPlan({
+        draft,
+        section: 'lines',
+        lineIndex: 1,
+        validationIssues: [],
+      }),
+    ).toBeUndefined()
+    expect(draft.lines[0]?.description.status).toBe('extracted')
+  })
+
+  it('counts a scoped line without iterating or snapshotting sibling lines', () => {
+    const draft = createInvoiceDraft()
+    draft.lines = [
+      {
+        description: { value: 'Line A', status: 'extracted' },
+        quantity: { value: 1, status: 'user-confirmed' },
+        unitCode: { value: 'C62', status: 'user-confirmed' },
+        unitPriceMinor: { value: 100, status: 'user-confirmed' },
+        netAmountMinor: { value: 100, status: 'user-confirmed' },
+        vatRateBasisPoints: { value: 1900, status: 'user-confirmed' },
+      },
+      {
+        description: { value: 'Line B', status: 'extracted' },
+        quantity: { value: 1, status: 'user-confirmed' },
+        unitCode: { value: 'C62', status: 'user-confirmed' },
+        unitPriceMinor: { value: 100, status: 'user-confirmed' },
+        netAmountMinor: { value: 100, status: 'user-confirmed' },
+        vatRateBasisPoints: { value: 1900, status: 'user-confirmed' },
+      },
+    ]
+    const lines = draft.lines
+    draft.lines = new Proxy(lines, {
+      get(target, property, receiver) {
+        if (
+          property === Symbol.iterator ||
+          property === 'filter' ||
+          property === 'map' ||
+          property === 'forEach'
+        )
+          throw new Error('Scoped line count must not iterate the full list')
+        return Reflect.get(target, property, receiver)
+      },
+    })
+
+    expect(
+      eligibleBulkConfirmationCount({
+        draft,
+        section: 'lines',
+        lineIndex: 1,
+        validationIssues: [],
+      }),
+    ).toBe(1)
+  })
+
+  it('matches effective invoice visibility for kept, hidden, pending, and unanchored lines', () => {
+    const draft = createInvoiceDraft()
+    const line = (
+      description: string,
+      occurrence?: InvoiceDraft['lines'][number]['occurrence'],
+    ): InvoiceDraft['lines'][number] => ({
+      ...(occurrence ? { occurrence } : {}),
+      description: { value: description, status: 'extracted' },
+      quantity: { status: 'missing' },
+      unitCode: { status: 'missing' },
+      unitPriceMinor: { status: 'missing' },
+      netAmountMinor: { status: 'missing' },
+      vatRateBasisPoints: { status: 'missing' },
+    })
+    draft.lines = [
+      line('No occurrence'),
+      line('Kept copy', { page: 1, sourceItemIds: ['kept-copy'] }),
+      line('Collapsed copy', { page: 2, sourceItemIds: ['collapsed-copy'] }),
+      line('Unresolved copy', { page: 3, sourceItemIds: ['pending-copy'] }),
+    ]
+    draft.duplicatePageProposals = [
+      {
+        originalPage: 10,
+        copyPage: 1,
+        fingerprint: 'kept-copy',
+        decision: 'kept',
+      },
+      {
+        originalPage: 10,
+        copyPage: 2,
+        fingerprint: 'collapsed-copy',
+        decision: 'collapsed',
+      },
+      {
+        originalPage: 10,
+        copyPage: 3,
+        fingerprint: 'unresolved-copy',
+        decision: 'pending',
+      },
+    ]
+    const effectiveLines = new Set(effectiveInvoiceLines(draft))
+
+    expect(
+      draft.lines.map((item, lineIndex) => ({
+        line: item.description.value,
+        eligibleCount: eligibleBulkConfirmationCount({
+          draft,
+          section: 'lines',
+          lineIndex,
+          validationIssues: [],
+        }),
+        isEffective: effectiveLines.has(item),
+      })),
+    ).toEqual([
+      { line: 'No occurrence', eligibleCount: 1, isEffective: true },
+      { line: 'Kept copy', eligibleCount: 1, isEffective: true },
+      { line: 'Collapsed copy', eligibleCount: 0, isEffective: false },
+      { line: 'Unresolved copy', eligibleCount: 0, isEffective: false },
+    ])
+  })
+
   it('returns distinct populated reviewable paths only', () => {
     const draft = createInvoiceDraft()
     draft.number = { value: 'INV-42', status: 'extracted' }
@@ -111,7 +256,14 @@ describe('bulk confirmation eligibility', () => {
       netAmountMinor: { value: 100, status: 'extracted' as const },
       vatRateBasisPoints: { value: 1900, status: 'extracted' as const },
     }
-    draft.lines = [line]
+    draft.lines = [
+      line,
+      {
+        ...line,
+        occurrence: { page: 3, sourceItemIds: ['reconciled-line'] },
+        reconciliationRequired: true,
+      },
+    ]
     draft.duplicatePageProposals = [
       {
         originalPage: 1,
@@ -134,6 +286,7 @@ describe('bulk confirmation eligibility', () => {
         draft,
         candidates: candidates(
           ['lines.0.description', draft.lines[0]?.description],
+          ['lines.1.description', draft.lines[1]?.description],
           [
             'vatBreakdown.0.rateBasisPoints',
             draft.vatBreakdown[0]?.rateBasisPoints,

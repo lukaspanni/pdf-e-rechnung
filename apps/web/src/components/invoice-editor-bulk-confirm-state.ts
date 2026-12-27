@@ -10,12 +10,21 @@ import {
   bulkConfirmationCandidates,
   confirmBulkSection,
   createBulkConfirmationPlan,
+  eligibleBulkConfirmationCount,
 } from './invoice-editor-bulk-confirm'
 import { remapInvoiceLinePath } from './invoice-editor-path'
 import { reviewFieldFingerprint } from './invoice-editor-review'
 import type { CompletedReview } from './invoice-editor-review'
-import type { ApplyInvoiceUpdate } from './invoice-editor-types'
-import type { BulkConfirmSection } from './invoice-editor-bulk-confirm'
+import type {
+  ApplyInvoiceUpdate,
+  BulkConfirmationControl,
+  GetBulkConfirmationControl,
+} from './invoice-editor-types'
+import type {
+  BulkConfirmNonLineSection,
+  BulkConfirmSection,
+  BulkConfirmationPlan,
+} from './invoice-editor-bulk-confirm'
 import type { Dispatch, SetStateAction } from 'react'
 import type { DraftValidationIssue, InvoiceDraft } from '@app/invoice-core'
 import type { ReviewIssue } from '@/lib/review'
@@ -120,7 +129,7 @@ export function useInvoiceBulkConfirmation({
       })
   }, [draft, pendingReviews, setCompletedReviews])
 
-  const confirmPlan = (plan: ReturnType<typeof createBulkConfirmationPlan>) => {
+  const confirmPlan = (plan: BulkConfirmationPlan) => {
     if (!plan.snapshots.length) return
 
     // Precompute evidence without mutating it during a replayable state update.
@@ -138,7 +147,10 @@ export function useInvoiceBulkConfirmation({
           confirmedPaths: expected.confirmedPaths,
         }
       : null
-    const candidates = bulkConfirmationCandidates(draft, plan.section)
+    const candidates =
+      plan.section === 'lines'
+        ? bulkConfirmationCandidates(draft, 'lines', plan.lineIndex)
+        : bulkConfirmationCandidates(draft, plan.section)
     const pending = plan.snapshots.flatMap((snapshot) => {
       const candidate = candidates.find((item) => item.path === snapshot.path)
       const issue = reviewQueue.find((item) => item.path === snapshot.path)
@@ -169,16 +181,57 @@ export function useInvoiceBulkConfirmation({
     })
   }
 
-  return (section: BulkConfirmSection) => {
-    const plan = createBulkConfirmationPlan({
+  function getBulkConfirmationControl(
+    section: 'lines',
+    lineIndex: number,
+  ): BulkConfirmationControl
+  function getBulkConfirmationControl(
+    section: BulkConfirmNonLineSection,
+  ): BulkConfirmationControl
+  function getBulkConfirmationControl(
+    section: BulkConfirmSection,
+    lineIndex?: number,
+  ): BulkConfirmationControl {
+    if (section === 'lines') {
+      if (
+        lineIndex === undefined ||
+        !Number.isSafeInteger(lineIndex) ||
+        lineIndex < 0 ||
+        lineIndex >= draft.lines.length
+      )
+        return { section, eligibleCount: 0, onConfirm: () => {} }
+
+      const target = {
+        draft,
+        section,
+        lineIndex,
+        validationIssues,
+      }
+      return {
+        section,
+        lineIndex,
+        eligibleCount: eligibleBulkConfirmationCount(target),
+        onConfirm: () => {
+          const plan = createBulkConfirmationPlan(target)
+          if (plan) confirmPlan(plan)
+        },
+      }
+    }
+
+    const target = {
       draft,
       section,
       validationIssues,
-    })
+    }
     return {
       section,
-      eligibleCount: plan.snapshots.length,
-      onConfirm: () => confirmPlan(plan),
+      eligibleCount: eligibleBulkConfirmationCount(target),
+      onConfirm: () => {
+        const plan = createBulkConfirmationPlan(target)
+        if (plan) confirmPlan(plan)
+      },
     }
   }
+
+  return getBulkConfirmationControl satisfies GetBulkConfirmationControl
 }

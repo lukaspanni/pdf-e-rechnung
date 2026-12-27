@@ -93,22 +93,16 @@ export function InvoiceLines({
     <section className="border-b border-stone-200 px-4 py-4">
       <div className="mb-3 flex items-center justify-between">
         <h2 className="text-sm font-semibold">Rechnungspositionen</h2>
-        <div className="flex flex-wrap items-center gap-2">
-          <BulkConfirmButton
-            title="Rechnungspositionen"
-            {...getBulkConfirmationControl('lines')}
-          />
-          <Button
-            id="invoice-line-add"
-            name="invoice-line-add"
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={addLine}
-          >
-            <Plus /> Position hinzufügen
-          </Button>
-        </div>
+        <Button
+          id="invoice-line-add"
+          name="invoice-line-add"
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={addLine}
+        >
+          <Plus /> Position hinzufügen
+        </Button>
       </div>
       {draft.duplicatePageProposals?.map((proposal) => (
         <div
@@ -184,6 +178,13 @@ export function InvoiceLines({
                 className="grid grid-cols-2 gap-2 border-b border-stone-200 py-3"
                 key={extractionLineSourceKey(line) ?? line.manualId ?? index}
               >
+                <div className="col-span-2 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-medium">Position {index + 1}</h3>
+                  <BulkConfirmButton
+                    title={`Position ${index + 1}`}
+                    {...getBulkConfirmationControl('lines', index)}
+                  />
+                </div>
                 {line.reconciliationRequired && (
                   <div className="col-span-2 text-xs text-amber-800">
                     Position oder Spaltenzuordnung ist nicht eindeutig. Bitte

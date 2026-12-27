@@ -1,8 +1,17 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  within,
+} from '@testing-library/react'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { createInvoiceDraft } from '@app/invoice-core'
 import { InvoiceEditor } from './invoice-editor'
+import { useInvoiceBulkConfirmation } from './invoice-editor-bulk-confirm-state'
+import type { CompletedReview } from './invoice-editor-review'
 import type { InvoiceDraft } from '@app/invoice-core'
 
 function reviewableInvoice(): InvoiceDraft {
@@ -45,6 +54,48 @@ function reviewableInvoice(): InvoiceDraft {
 }
 
 describe('invoice section bulk confirmation', () => {
+  it('counts at render and snapshots only on click; invalid line targets fail closed', () => {
+    const draft = reviewableInvoice()
+    const applyUpdate = vi.fn()
+    const stringify = vi.spyOn(JSON, 'stringify')
+    try {
+      const { result } = renderHook(() => {
+        const [, setCompletedReviews] = useState<Map<string, CompletedReview>>(
+          new Map(),
+        )
+        return useInvoiceBulkConfirmation({
+          draft,
+          reviewQueue: [],
+          validationIssues: [],
+          applyUpdate,
+          setCompletedReviews,
+        })
+      })
+
+      // @ts-expect-error line-scoped controls require an explicit position
+      const unscoped = result.current('lines')
+      expect(unscoped.eligibleCount).toBe(0)
+      const outOfRange = result.current('lines', draft.lines.length)
+      expect(outOfRange.eligibleCount).toBe(0)
+      const scoped = result.current('lines', 0)
+      expect(scoped.eligibleCount).toBe(1)
+      expect(stringify).not.toHaveBeenCalled()
+
+      act(() => {
+        unscoped.onConfirm()
+        outOfRange.onConfirm()
+      })
+      expect(applyUpdate).not.toHaveBeenCalled()
+
+      act(() => scoped.onConfirm())
+      expect(applyUpdate).toHaveBeenCalledTimes(1)
+      expect(stringify).toHaveBeenCalled()
+      expect(draft.lines[0]?.description.status).toBe('extracted')
+    } finally {
+      stringify.mockRestore()
+    }
+  })
+
   it('confirms eligible values in every ordinary section and leaves safety reviews separate', () => {
     const state = { draft: reviewableInvoice() }
     function Editor() {
@@ -65,7 +116,7 @@ describe('invoice section bulk confirmation', () => {
       ['Allgemein', 2, ['invoice-number-confirm', 'invoice-currency-confirm']],
       ['Rechnungssteller', 1, ['invoice-seller-name-confirm']],
       ['Rechnungsempfänger', 1, ['invoice-buyer-name-confirm']],
-      ['Rechnungspositionen', 1, ['invoice-lines-0-description-confirm']],
+      ['Position 1', 1, ['invoice-lines-0-description-confirm']],
       [
         'Umsatzsteueraufschlüsselung',
         1,
@@ -88,6 +139,11 @@ describe('invoice section bulk confirmation', () => {
       for (const id of fieldConfirmIds)
         expect(container.querySelector(`#${id}`)).not.toBeInTheDocument()
     }
+    expect(
+      screen.queryByRole('button', {
+        name: /Prüfbare Felder in Rechnungspositionen bestätigen/,
+      }),
+    ).not.toBeInTheDocument()
 
     expect(state.draft.number.status).toBe('user-confirmed')
     expect(state.draft.currency.status).toBe('user-confirmed')
@@ -327,7 +383,7 @@ describe('invoice section bulk confirmation', () => {
 
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'Prüfbare Felder in Rechnungspositionen bestätigen: 1',
+        name: 'Prüfbare Felder in Position 1 bestätigen: 1',
       }),
     )
 
@@ -412,7 +468,7 @@ describe('invoice section bulk confirmation', () => {
 
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'Prüfbare Felder in Rechnungspositionen bestätigen: 1',
+        name: 'Prüfbare Felder in Position 1 bestätigen: 1',
       }),
     )
     expect(updates).toHaveLength(1)
@@ -468,7 +524,7 @@ describe('invoice section bulk confirmation', () => {
     )
     fireEvent.click(
       screen.getByRole('button', {
-        name: 'Prüfbare Felder in Rechnungspositionen bestätigen: 1',
+        name: 'Prüfbare Felder in Position 1 bestätigen: 1',
       }),
     )
     expect(updates).toHaveLength(2)

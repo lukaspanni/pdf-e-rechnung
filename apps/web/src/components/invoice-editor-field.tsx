@@ -357,11 +357,13 @@ export function Section({
 export function BulkConfirmButton({
   title,
   section,
+  lineIndex,
   eligibleCount,
   onConfirm,
 }: {
   title: string
   section: BulkConfirmSection
+  lineIndex?: number
   eligibleCount: number
   onConfirm: () => void
 }) {
@@ -371,7 +373,10 @@ export function BulkConfirmButton({
     eligibleCount === 1
       ? '1 prüfbares Feld bestätigen'
       : `${eligibleCount} prüfbare Felder bestätigen`
-  const id = `invoice-${section}-bulk-confirm`
+  const id =
+    section === 'lines' && lineIndex !== undefined
+      ? `invoice-lines-${lineIndex}-bulk-confirm`
+      : `invoice-${section}-bulk-confirm`
   return (
     <Button
       id={id}
