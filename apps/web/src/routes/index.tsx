@@ -22,7 +22,6 @@ import { InvoiceEditor } from '@/components/invoice-editor'
 import { PdfViewer } from '@/components/pdf-viewer'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { PdfaSkipDialog } from '@/components/pdfa-skip-dialog'
 import { validatePdfFile } from '@/lib/pdf'
 import { SettingsDialog } from '@/components/settings-dialog'
 import {
@@ -54,7 +53,6 @@ export function Home({
   const [viewerError, setViewerError] = useState(false)
   const [viewerAttempt, setViewerAttempt] = useState(0)
   const [exporting, setExporting] = useState(false)
-  const [skipDialogOpen, setSkipDialogOpen] = useState(false)
   const [draft, setDraft] = useState<InvoiceDraft | null>(null)
   const [initialSettings] = useState(loadExtractionSettingsState)
   const [settings, setSettings] = useState<ExtractionSettings>(
@@ -210,7 +208,6 @@ export function Home({
 
   function selectFile(candidate: File | undefined) {
     if (!candidate) return
-    setSkipDialogOpen(false)
     setExportWarning(null)
     exportGeneration.current += 1
     activeFileGeneration.current += 1
@@ -242,9 +239,10 @@ export function Home({
     selectFile(event.dataTransfer.files[0])
   }
 
-  async function generateZugferd(skipPdfaValidation = false) {
+  async function generateZugferd() {
     if (!file || !verifiedInvoice) return
     const generation = exportGeneration.current
+    const skipPdfaValidation = settings.skipPdfaValidation ?? true
     setExporting(true)
     setError(null)
     setExportWarning(null)
@@ -255,6 +253,13 @@ export function Home({
         ...(skipPdfaValidation ? [{ skipPdfaValidation: true }] : []),
       )
       if (generation !== exportGeneration.current) return
+      if (!skipPdfaValidation && result.pdfaValidation !== 'passed') {
+        throw new Error(
+          result.pdfaValidation === 'disabled'
+            ? 'Die PDF/A-Prüfung ist in diesem Dienst deaktiviert. Die Rechnung wurde nicht heruntergeladen. Aktivieren Sie das Überspringen in den Einstellungen oder verwenden Sie einen Dienst mit aktiver PDF/A-Prüfung.'
+            : 'Die PDF/A-Prüfung wurde nicht bestätigt. Die Rechnung wurde nicht heruntergeladen.',
+        )
+      }
       const url = URL.createObjectURL(
         new Blob([Uint8Array.from(result.pdf).buffer], {
           type: 'application/pdf',
@@ -286,7 +291,18 @@ export function Home({
       <header className="border-b border-stone-300 bg-stone-50">
         <div className="flex h-12 items-center justify-between px-4">
           <h1 className="text-base font-semibold">PDF E-Rechnung</h1>
-          <SettingsDialog settings={settings} onSave={updateSettings} />
+          <div className="flex items-center gap-2">
+            <p
+              role="status"
+              className="max-w-40 text-right text-xs text-stone-700"
+            >
+              PDF/A-Prüfung:{' '}
+              {(settings.skipPdfaValidation ?? true)
+                ? 'wird übersprungen'
+                : 'angefordert'}
+            </p>
+            <SettingsDialog settings={settings} onSave={updateSettings} />
+          </div>
         </div>
       </header>
 
@@ -491,9 +507,6 @@ export function Home({
                             canGenerate={Boolean(verifiedInvoice)}
                             generating={exporting}
                             onGenerate={() => void generateZugferd()}
-                            onGenerateWithoutPdfa={() =>
-                              setSkipDialogOpen(true)
-                            }
                           />
                         ) : (
                           <div className="flex h-full items-start bg-stone-50 p-4">
@@ -548,12 +561,6 @@ export function Home({
             {error}
           </p>
         )}
-        <PdfaSkipDialog
-          open={skipDialogOpen}
-          onOpenChange={setSkipDialogOpen}
-          disabled={!verifiedInvoice || exporting}
-          onConfirm={() => void generateZugferd(true)}
-        />
       </main>
     </div>
   )

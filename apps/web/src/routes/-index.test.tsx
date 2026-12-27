@@ -157,7 +157,7 @@ describe('Home', () => {
     expect(vi.mocked(runInvoiceExtraction).mock.calls.at(-1)?.[1]).toEqual({
       invoiceNumberPatterns: [],
     })
-    expect(localStorage.getItem('pdf-e-rechnung.settings.v2')).toContain(
+    expect(localStorage.getItem('pdf-e-rechnung.settings.v3')).toContain(
       'Fiktiv GmbH',
     )
   })
@@ -218,7 +218,7 @@ describe('Home', () => {
       target: { value: 'Cancel GmbH' },
     })
     await user.click(within(dialog).getByRole('button', { name: 'Abbrechen' }))
-    expect(localStorage.getItem('pdf-e-rechnung.settings.v2')).toBeNull()
+    expect(localStorage.getItem('pdf-e-rechnung.settings.v3')).toBeNull()
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
@@ -246,11 +246,12 @@ describe('Home', () => {
     )
     await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
     expect(
-      JSON.parse(localStorage.getItem('pdf-e-rechnung.settings.v2')!),
+      JSON.parse(localStorage.getItem('pdf-e-rechnung.settings.v3')!),
     ).toEqual({
-      version: 2,
+      version: 3,
       invoiceNumberPatterns: ['INV-\\d+'],
       sellerProfile: {},
+      skipPdfaValidation: true,
     })
   })
 
@@ -584,20 +585,13 @@ describe('Home', () => {
       }),
     )
     expect(download).toBeEnabled()
-    await user.click(
-      screen.getByRole('button', { name: 'Ohne PDF/A-Prüfung …' }),
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'PDF/A-Prüfung: wird übersprungen',
     )
     expect(
-      screen.getByText(/möglicherweise nicht PDF\/A-konform/),
-    ).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
-    expect(generator.generate).not.toHaveBeenCalled()
-    await user.click(
-      screen.getByRole('button', { name: 'Ohne PDF/A-Prüfung …' }),
-    )
-    await user.click(
-      screen.getByRole('button', { name: 'Einmalig ungeprüft exportieren' }),
-    )
+      screen.queryByRole('button', { name: /Ohne PDF\/A-Prüfung/ }),
+    ).not.toBeInTheDocument()
+    await user.click(download)
     await waitFor(() => expect(generator.generate).toHaveBeenCalledTimes(1))
     expect(generator.generate.mock.calls[0]?.[2]).toEqual({
       skipPdfaValidation: true,
@@ -612,29 +606,44 @@ describe('Home', () => {
       'download',
       'synthetic-pdfa-ungeprueft.pdf',
     )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    const skipSetting = screen.getByRole('checkbox', {
+      name: 'PDF/A-3b-Prüfung beim Export überspringen',
+    })
+    expect(skipSetting).toBeChecked()
+    await user.click(skipSetting)
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'PDF/A-Prüfung: angefordert',
+    )
+    expect(
+      JSON.parse(localStorage.getItem('pdf-e-rechnung.settings.v3') ?? '{}'),
+    ).toMatchObject({ version: 3, skipPdfaValidation: false })
+
     await user.click(download)
     await waitFor(() => expect(generator.generate).toHaveBeenCalledTimes(2))
     expect(generator.generate.mock.calls[1]).toHaveLength(2)
     await waitFor(() => expect(download).toBeEnabled())
-    expect(
-      await screen.findByText(
-        /PDF\/A-Prüfung ist in diesem Dienst deaktiviert/,
-      ),
-    ).toHaveTextContent('nicht auf PDF/A-Konformität geprüft')
-    expect(click.mock.contexts[1]).toHaveProperty(
-      'download',
-      'synthetic-pdfa-ungeprueft.pdf',
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'PDF/A-Prüfung ist in diesem Dienst deaktiviert',
     )
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Die Rechnung wurde nicht heruntergeladen',
+    )
+    expect(click).toHaveBeenCalledTimes(1)
+
     await user.click(download)
-    await waitFor(() => expect(download).toBeEnabled())
     await waitFor(() => expect(generator.generate).toHaveBeenCalledTimes(3))
-    expect(click.mock.contexts[2]).toHaveProperty(
+    await waitFor(() => expect(download).toBeEnabled())
+    expect(generator.generate.mock.calls[2]).toHaveLength(2)
+    expect(click.mock.contexts[1]).toHaveProperty(
       'download',
       'synthetic-zugferd.pdf',
     )
-    expect(
-      screen.queryByText(/PDF\/A-Prüfung ist in diesem Dienst deaktiviert/),
-    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     click.mockRestore()
     generator.generate.mockClear()
     fireEvent.change(container.querySelector('#invoice-seller-name')!, {
@@ -799,7 +808,7 @@ describe('Home', () => {
 
   it('saves custom invoice number matching patterns and uses them for extraction', async () => {
     const user = userEvent.setup()
-    const storageKey = 'pdf-e-rechnung.settings.v2'
+    const storageKey = 'pdf-e-rechnung.settings.v3'
     const values = new Map<string, string>()
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => values.get(key) ?? null,

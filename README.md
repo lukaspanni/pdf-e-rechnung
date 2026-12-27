@@ -39,18 +39,22 @@ Generation is stateless: a verified invoice and source PDF enter memory, and a
 PDF with embedded EN 16931 XML is returned only after XML checks and, when
 configured, an independent PDF/A-3b validation of the **final PDF**. When
 PDF/A validation is enabled, it fails closed: nonconforming PDFs and validator
-failures prevent export by default. The user can explicitly skip that check for
-one export after a warning; the choice is never saved. Such output has not been
-verified as PDF/A or fully ZUGFeRD compliant and may be nonconforming, even if
-the PDF generator's metadata declares a profile. Source identity, invoice and
-embedded XML checks still apply. The multipart field `skipPdfaValidation`
+failures prevent export. The UI setting to skip that check is enabled by default
+and persists with the other local settings. When validation is selected, the UI
+downloads only a `passed` result; failed, unavailable, or disabled validation
+does not produce a download. Skipped output has not been verified as PDF/A or
+fully ZUGFeRD compliant and may be nonconforming, even if the PDF generator's
+metadata declares a profile. Source identity, invoice and embedded XML checks
+still apply. The multipart field `skipPdfaValidation`
 accepts only `true` or `false` (omission means false); malformed or duplicate
 values are rejected. The HTTP response reports `x-pdfa-validation` as `passed`,
 `skipped`, or `disabled`. Input PDFs are not converted; use a suitable PDF/A
 source. A PDF/A pass alone does not establish full ZUGFeRD conformance or
 visual/XML agreement.
-The web and desktop UI labels both `skipped` and `disabled` exports as
-unchecked and warns that PDF/A and full ZUGFeRD conformance are not established.
+The web and desktop UI show the selected PDF/A mode before export, label skipped
+or disabled downloads as unchecked, and warn that PDF/A and full ZUGFeRD
+conformance are not established. The UI does not claim conformance for such
+output.
 The UI refuses a success response with a missing, invalid, or unsolicited
 `skipped` status; older servers without this status must be upgraded. Cross-origin
 deployments must expose the `x-pdfa-validation` response header. The desktop

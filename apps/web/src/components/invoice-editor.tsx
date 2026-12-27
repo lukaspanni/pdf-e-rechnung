@@ -35,7 +35,6 @@ type Props = {
   canGenerate?: boolean
   generating?: boolean
   onGenerate?: () => void
-  onGenerateWithoutPdfa?: () => void
 }
 
 const text = (value: string) => value
@@ -51,7 +50,6 @@ export function InvoiceEditor({
   canGenerate = false,
   generating = false,
   onGenerate,
-  onGenerateWithoutPdfa,
 }: Props) {
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
   const [completedReviews, setCompletedReviews] = useState<
@@ -307,7 +305,6 @@ export function InvoiceEditor({
           canGenerate,
           generating,
           onGenerate,
-          onGenerateWithoutPdfa,
         }}
       />
       <Section

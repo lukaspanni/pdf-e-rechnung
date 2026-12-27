@@ -22,6 +22,8 @@ function storageStub(initial?: string) {
 function clearStoredSettings() {
   try {
     localStorage.removeItem('pdf-e-rechnung.settings.v1')
+    localStorage.removeItem('pdf-e-rechnung.settings.v2')
+    localStorage.removeItem('pdf-e-rechnung.settings.v3')
   } catch {
     // Some test runtimes do not expose browser storage.
   }
@@ -40,6 +42,7 @@ describe('extraction settings', () => {
 
     expect(loadExtractionSettings(storage)).toEqual({
       ...settings,
+      skipPdfaValidation: true,
       sellerProfile: {},
     })
   })
@@ -47,11 +50,13 @@ describe('extraction settings', () => {
   it('falls back to defaults for malformed saved data', () => {
     expect(loadExtractionSettings(storageStub('{'))).toEqual({
       invoiceNumberPatterns: [],
+      skipPdfaValidation: true,
     })
     expect(
       loadExtractionSettings(storageStub('{"invoiceNumberPatterns":4}')),
     ).toEqual({
       invoiceNumberPatterns: [],
+      skipPdfaValidation: true,
     })
   })
 
@@ -67,6 +72,7 @@ describe('extraction settings', () => {
     const storage = storageStub('{"invoiceNumberPatterns":["INV-\\\\d+"]}')
     const migrated = loadExtractionSettings(storage)
     expect(migrated.invoiceNumberPatterns).toEqual(['INV-\\d+'])
+    expect(migrated.skipPdfaValidation).toBe(true)
     expect(migrated.sellerProfile).toBeUndefined()
     expect(
       saveExtractionSettings(
@@ -98,9 +104,10 @@ describe('extraction settings', () => {
     })
   })
 
-  it('round trips optional line defaults and reads legacy v2 without them', () => {
+  it('migrates legacy v2 settings with skip enabled and round trips v3 fields', () => {
     const storage = storageStub('{"invoiceNumberPatterns":["legacy"]}')
     expect(loadExtractionSettings(storage).lineDefaults).toBeUndefined()
+    expect(loadExtractionSettings(storage).skipPdfaValidation).toBe(true)
     storage.setItem(
       'pdf-e-rechnung.settings.v2',
       JSON.stringify({
@@ -110,14 +117,26 @@ describe('extraction settings', () => {
       }),
     )
     expect(loadExtractionSettings(storage).lineDefaults).toBeUndefined()
+    expect(loadExtractionSettings(storage).skipPdfaValidation).toBe(true)
     const settings = {
       invoiceNumberPatterns: ['v2'],
       lineDefaults: { unitCode: null, vatRateBasisPoints: 700 },
+      skipPdfaValidation: false,
     }
     expect(saveExtractionSettings(settings, storage)).toBeNull()
     expect(loadExtractionSettings(storage)).toEqual({
       ...settings,
       sellerProfile: {},
+    })
+    expect(storage.getItem('pdf-e-rechnung.settings.v2')).not.toBeNull()
+    expect(
+      JSON.parse(storage.getItem('pdf-e-rechnung.settings.v3') ?? '{}'),
+    ).toEqual({
+      version: 3,
+      invoiceNumberPatterns: ['v2'],
+      sellerProfile: {},
+      skipPdfaValidation: false,
+      lineDefaults: { unitCode: null, vatRateBasisPoints: 700 },
     })
   })
 
@@ -174,6 +193,39 @@ describe('extraction settings', () => {
       ),
     ).toMatch(/nicht überschrieben/)
     expect(values.get('pdf-e-rechnung.settings.v2')).toBe(v2)
+  })
+
+  it.each([
+    '{',
+    '{"version":4,"invoiceNumberPatterns":[],"skipPdfaValidation":false}',
+    '{"version":3,"invoiceNumberPatterns":[],"skipPdfaValidation":"false"}',
+  ])('does not overwrite corrupt or unknown v3 settings', (v3) => {
+    const values = new Map([
+      [
+        'pdf-e-rechnung.settings.v2',
+        '{"version":2,"invoiceNumberPatterns":["legacy"]}',
+      ],
+      ['pdf-e-rechnung.settings.v3', v3],
+    ])
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+    }
+
+    expect(loadExtractionSettingsState(storage)).toMatchObject({
+      settings: {
+        invoiceNumberPatterns: ['legacy'],
+        skipPdfaValidation: true,
+      },
+      problem: expect.stringMatching(/nicht überschrieben/),
+    })
+    expect(
+      saveExtractionSettings(
+        { invoiceNumberPatterns: [], skipPdfaValidation: false },
+        storage,
+      ),
+    ).toMatch(/nicht überschrieben/)
+    expect(values.get('pdf-e-rechnung.settings.v3')).toBe(v3)
   })
 
   it('reports inaccessible and quota-failed storage without leaking profile values', () => {

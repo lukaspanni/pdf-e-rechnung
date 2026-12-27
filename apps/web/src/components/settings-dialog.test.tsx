@@ -4,6 +4,39 @@ import { describe, expect, it, vi } from 'vitest'
 import { SettingsDialog } from './settings-dialog'
 
 describe('SettingsDialog', () => {
+  it('defaults to skipping PDF/A and saves the explicit validation choice', async () => {
+    const onSave = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <SettingsDialog
+        settings={{ invoiceNumberPatterns: [] }}
+        onSave={onSave}
+      />,
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    const skip = screen.getByRole('checkbox', {
+      name: 'PDF/A-3b-Prüfung beim Export überspringen',
+    })
+    expect(skip).toBeChecked()
+    expect(
+      screen.getByText(
+        /PDF\/A- und ZUGFeRD-Konformität sind damit nicht nachgewiesen/,
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Ist sie nicht verfügbar oder nicht bestanden/),
+    ).toBeInTheDocument()
+
+    await user.click(skip)
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ skipPdfaValidation: false }),
+    )
+  })
+
   it('offers readable unit presets and saves custom codes with existing semantics', async () => {
     const onSave = vi.fn()
     const user = userEvent.setup()

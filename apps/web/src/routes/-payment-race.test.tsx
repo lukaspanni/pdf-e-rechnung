@@ -133,6 +133,7 @@ describe('payment edits during extraction', () => {
             sourcePdfIdentity: SAMPLE_PDF_IDENTITY,
           }),
         }),
+        { skipPdfaValidation: true },
       )
       if (change === 'edit') {
         fireEvent.change(

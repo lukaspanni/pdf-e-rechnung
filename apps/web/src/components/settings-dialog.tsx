@@ -38,6 +38,9 @@ export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
   const [profile, setProfile] = useState<SellerProfile>(
     settings.sellerProfile ?? {},
   )
+  const [skipPdfaValidation, setSkipPdfaValidation] = useState(
+    settings.skipPdfaValidation ?? true,
+  )
   const [unit, setUnit] = useState(
     settings.lineDefaults?.unitCode ??
       (settings.lineDefaults ? '' : (defaultLineDefaults.unitCode ?? '')),
@@ -76,6 +79,7 @@ export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
         .map((pattern) => pattern.trim())
         .filter(Boolean),
       sellerProfile: normalizeSellerProfile(profile),
+      skipPdfaValidation,
       ...(settings.lineDefaults ||
       lineDefaults.unitCode !== defaultLineDefaults.unitCode ||
       lineDefaults.vatRateBasisPoints !== defaultLineDefaults.vatRateBasisPoints
@@ -89,6 +93,7 @@ export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
     if (nextOpen) {
       setPatterns(settings.invoiceNumberPatterns)
       setProfile(settings.sellerProfile ?? {})
+      setSkipPdfaValidation(settings.skipPdfaValidation ?? true)
       const defaults = settings.lineDefaults ?? defaultLineDefaults
       setUnit(defaults.unitCode ?? '')
       setVat(
@@ -127,6 +132,46 @@ export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
             Treffer.
           </DialogDescription>
         </DialogHeader>
+
+        <section
+          aria-labelledby="pdfa-validation-heading"
+          className="border-b border-stone-200 pb-4"
+        >
+          <h3 id="pdfa-validation-heading" className="mb-2 text-sm font-medium">
+            PDF/A-Prüfung
+          </h3>
+          <div className="flex items-start gap-2">
+            <input
+              id="settings-skip-pdfa-validation"
+              name="settings-skip-pdfa-validation"
+              type="checkbox"
+              className="mt-1 size-4 accent-stone-800"
+              checked={skipPdfaValidation}
+              aria-describedby="settings-pdfa-validation-description"
+              onChange={(event) =>
+                setSkipPdfaValidation(event.currentTarget.checked)
+              }
+            />
+            <div className="grid gap-1">
+              <label
+                htmlFor="settings-skip-pdfa-validation"
+                className="text-sm font-medium"
+              >
+                PDF/A-3b-Prüfung beim Export überspringen
+              </label>
+              <p
+                id="settings-pdfa-validation-description"
+                className="text-sm text-stone-700"
+              >
+                Aktiviert (Standard): Die PDF/A-3b-Prüfung läuft nicht. PDF/A-
+                und ZUGFeRD-Konformität sind damit nicht nachgewiesen; die
+                Rechnungsdaten- und XML-Prüfungen bleiben aktiv. Deaktiviert:
+                Die PDF/A-Prüfung wird angefordert. Ist sie nicht verfügbar oder
+                nicht bestanden, wird kein PDF heruntergeladen.
+              </p>
+            </div>
+          </div>
+        </section>
 
         <section aria-labelledby="invoice-number-patterns-heading">
           <h3
