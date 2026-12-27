@@ -55,7 +55,10 @@ export function validateSellerProfile(
   const value = normalizeSellerProfile(profile)
   return {
     ...(value.countryCode && !/^[A-Z]{2}$/.test(value.countryCode)
-      ? { countryCode: 'Bitte einen zweistelligen Ländercode eingeben.' }
+      ? {
+          countryCode:
+            'Bitte den zweistelligen ISO-Ländercode eingeben (z. B. DE statt Deutschland).',
+        }
       : {}),
     ...(value.iban && !/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(value.iban)
       ? { iban: 'Ungültiges IBAN-Format.' }

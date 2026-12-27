@@ -273,4 +273,12 @@ describe('extraction settings', () => {
     ).toEqual(['bic', 'countryCode', 'iban'])
     expect(validateSellerProfile({})).toEqual({})
   })
+
+  it('explains the required ISO country code instead of accepting a country name', () => {
+    expect(validateSellerProfile({ countryCode: 'Deutschland' })).toEqual({
+      countryCode:
+        'Bitte den zweistelligen ISO-Ländercode eingeben (z. B. DE statt Deutschland).',
+    })
+    expect(validateSellerProfile({ countryCode: 'de' })).toEqual({})
+  })
 })
