@@ -176,6 +176,19 @@ export function InvoiceEditor({
       if (target === 'dueDate') delete next.payment.derivedDueDate
       return next
     })
+  const invoiceDateReviewed = Boolean(reviewedInvoiceDate(draft.issueDate))
+  const dateCopyAvailability = (target: 'deliveryDate' | 'dueDate') => {
+    const reasons = [
+      !invoiceDateReviewed &&
+        'Prüfen und bestätigen Sie zuerst ein gültiges Rechnungsdatum ohne widersprechende PDF-Angabe.',
+      !emptyDate(draft[target].value) &&
+        'Dieses Feld enthält bereits einen Wert. Leeren Sie es zuerst; vorhandene Werte werden nicht überschrieben.',
+    ].filter(Boolean)
+    return {
+      canCopy: reasons.length === 0,
+      reason: reasons.join(' '),
+    }
+  }
   const completeReview = (path: string) => {
     const clause =
       path === 'payment.conditions.discount'
@@ -276,6 +289,8 @@ export function InvoiceEditor({
     issue: issueMessages.get(path),
     onConfirm: () => completeReview(path),
   })
+  const deliveryDateCopy = dateCopyAvailability('deliveryDate')
+  const dueDateCopy = dateCopyAvailability('dueDate')
 
   return (
     <aside
@@ -315,20 +330,33 @@ export function InvoiceEditor({
             {...bind('deliveryDate', draft.deliveryDate)}
             onChange={(v) => update('deliveryDate', v)}
           />
-          {reviewedInvoiceDate(draft.issueDate) &&
-            emptyDate(draft.deliveryDate.value) && (
-              <Button
-                id="invoice-deliveryDate-copy-issue-date"
-                name="invoice-deliveryDate-copy-issue-date"
-                type="button"
-                size="sm"
-                variant="outline"
-                className="justify-self-start whitespace-normal text-left"
-                onClick={() => copyInvoiceDate('deliveryDate')}
-              >
-                Rechnungsdatum als Leistungsdatum übernehmen
-              </Button>
-            )}
+          <Button
+            id="invoice-deliveryDate-copy-issue-date"
+            name="invoice-deliveryDate-copy-issue-date"
+            type="button"
+            size="sm"
+            variant="outline"
+            aria-disabled={!deliveryDateCopy.canCopy}
+            aria-describedby={
+              deliveryDateCopy.reason
+                ? 'invoice-deliveryDate-copy-issue-date-hint'
+                : undefined
+            }
+            className="justify-self-start whitespace-normal text-left aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+            onClick={() => {
+              if (deliveryDateCopy.canCopy) copyInvoiceDate('deliveryDate')
+            }}
+          >
+            Rechnungsdatum als Leistungsdatum übernehmen
+          </Button>
+          {deliveryDateCopy.reason && (
+            <p
+              id="invoice-deliveryDate-copy-issue-date-hint"
+              className="text-xs font-normal text-stone-700"
+            >
+              {deliveryDateCopy.reason}
+            </p>
+          )}
         </div>
         <div className="grid gap-2">
           <Field
@@ -336,20 +364,33 @@ export function InvoiceEditor({
             {...bind('dueDate', draft.dueDate)}
             onChange={(v) => update('dueDate', v)}
           />
-          {reviewedInvoiceDate(draft.issueDate) &&
-            emptyDate(draft.dueDate.value) && (
-              <Button
-                id="invoice-dueDate-copy-issue-date"
-                name="invoice-dueDate-copy-issue-date"
-                type="button"
-                size="sm"
-                variant="outline"
-                className="justify-self-start whitespace-normal text-left"
-                onClick={() => copyInvoiceDate('dueDate')}
-              >
-                Rechnungsdatum als Fälligkeit übernehmen
-              </Button>
-            )}
+          <Button
+            id="invoice-dueDate-copy-issue-date"
+            name="invoice-dueDate-copy-issue-date"
+            type="button"
+            size="sm"
+            variant="outline"
+            aria-disabled={!dueDateCopy.canCopy}
+            aria-describedby={
+              dueDateCopy.reason
+                ? 'invoice-dueDate-copy-issue-date-hint'
+                : undefined
+            }
+            className="justify-self-start whitespace-normal text-left aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+            onClick={() => {
+              if (dueDateCopy.canCopy) copyInvoiceDate('dueDate')
+            }}
+          >
+            Rechnungsdatum als Fälligkeit übernehmen
+          </Button>
+          {dueDateCopy.reason && (
+            <p
+              id="invoice-dueDate-copy-issue-date-hint"
+              className="text-xs font-normal text-stone-700"
+            >
+              {dueDateCopy.reason}
+            </p>
+          )}
         </div>
         <Field
           label="Währung"

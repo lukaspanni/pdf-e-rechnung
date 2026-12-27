@@ -64,14 +64,22 @@ describe('invoice-date copy shortcuts', () => {
     })
   })
 
-  it('offers no copy action for an unreviewed, invalid, or conflicting invoice date', () => {
+  it('keeps shortcuts visible with an accessible explanation when the invoice date needs review', () => {
     const unreviewed = draftWithReviewedInvoiceDate()
     unreviewed.issueDate.status = 'extracted'
     const unreviewedView = render(
       <InvoiceEditor draft={unreviewed} onChange={vi.fn()} />,
     )
-    expect(screen.queryByRole('button', { name: deliveryCopyName })).toBeNull()
-    expect(screen.queryByRole('button', { name: dueCopyName })).toBeNull()
+    for (const name of [deliveryCopyName, dueCopyName]) {
+      const button = screen.getByRole('button', { name })
+      expect(button).toHaveAttribute('aria-disabled', 'true')
+      expect(button).toHaveAttribute('aria-describedby')
+    }
+    expect(
+      screen.getAllByText(
+        'Prüfen und bestätigen Sie zuerst ein gültiges Rechnungsdatum ohne widersprechende PDF-Angabe.',
+      ),
+    ).toHaveLength(2)
     unreviewedView.unmount()
 
     const invalid = draftWithReviewedInvoiceDate()
@@ -79,15 +87,32 @@ describe('invoice-date copy shortcuts', () => {
     const invalidView = render(
       <InvoiceEditor draft={invalid} onChange={vi.fn()} />,
     )
-    expect(screen.queryByRole('button', { name: deliveryCopyName })).toBeNull()
-    expect(screen.queryByRole('button', { name: dueCopyName })).toBeNull()
+    expect(
+      screen.getByRole('button', { name: deliveryCopyName }),
+    ).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('button', { name: dueCopyName })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
     invalidView.unmount()
 
     const conflicting = draftWithReviewedInvoiceDate()
     conflicting.issueDate.competingEvidence = { value: '2026-10-11' }
-    render(<InvoiceEditor draft={conflicting} onChange={vi.fn()} />)
-    expect(screen.queryByRole('button', { name: deliveryCopyName })).toBeNull()
-    expect(screen.queryByRole('button', { name: dueCopyName })).toBeNull()
+    const onChange = vi.fn()
+    render(<InvoiceEditor draft={conflicting} onChange={onChange} />)
+    const deliveryButton = screen.getByRole('button', {
+      name: deliveryCopyName,
+    })
+    const dueButton = screen.getByRole('button', { name: dueCopyName })
+    expect(deliveryButton).toHaveAttribute('aria-disabled', 'true')
+    expect(dueButton).toHaveAttribute('aria-disabled', 'true')
+    expect(deliveryButton).toHaveAttribute(
+      'aria-describedby',
+      'invoice-deliveryDate-copy-issue-date-hint',
+    )
+    fireEvent.click(deliveryButton)
+    fireEvent.click(dueButton)
+    expect(onChange).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -106,14 +131,27 @@ describe('invoice-date copy shortcuts', () => {
     },
   )
 
-  it('offers no copy action when either target already has a value', () => {
+  it('explains that populated target fields must be cleared before copying', () => {
     const draft = draftWithReviewedInvoiceDate()
     draft.deliveryDate = { value: '2026-10-12', status: 'user-confirmed' }
     draft.dueDate = { value: '2026-10-24', status: 'user-edited' }
-    render(<StatefulEditor initial={draft} />)
+    const onDraftChange = vi.fn<(next: InvoiceDraft) => void>()
+    render(<StatefulEditor initial={draft} onDraftChange={onDraftChange} />)
 
-    expect(screen.queryByRole('button', { name: deliveryCopyName })).toBeNull()
-    expect(screen.queryByRole('button', { name: dueCopyName })).toBeNull()
+    const deliveryButton = screen.getByRole('button', {
+      name: deliveryCopyName,
+    })
+    const dueButton = screen.getByRole('button', { name: dueCopyName })
+    expect(deliveryButton).toHaveAttribute('aria-disabled', 'true')
+    expect(dueButton).toHaveAttribute('aria-disabled', 'true')
+    expect(
+      screen.getAllByText(
+        'Dieses Feld enthält bereits einen Wert. Leeren Sie es zuerst; vorhandene Werte werden nicht überschrieben.',
+      ),
+    ).toHaveLength(2)
+    fireEvent.click(deliveryButton)
+    fireEvent.click(dueButton)
+    expect(onDraftChange).not.toHaveBeenCalled()
     expect(screen.getByLabelText('Liefer-/Leistungsdatum')).toHaveValue(
       '2026-10-12',
     )
