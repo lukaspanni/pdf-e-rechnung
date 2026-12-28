@@ -35,9 +35,7 @@ describe('seller profile suggestions', () => {
   it('warns that country extraction may be incomplete and requires checking', () => {
     render(<Editor initial={createInvoiceDraft()} />)
     expect(
-      screen.getAllByText(
-        'Nicht erkannte Länderangaben können fehlen. Bitte das Land anhand des Belegs prüfen und fehlende Angaben manuell ergänzen.',
-      ),
+      screen.getAllByText('Land bitte mit dem Beleg abgleichen.'),
     ).toHaveLength(2)
   })
 
@@ -77,9 +75,7 @@ describe('seller profile suggestions', () => {
       }),
     ).not.toBeInTheDocument()
     expect(
-      screen.getAllByText(
-        'Nicht erkannte Länderangaben können fehlen. Bitte das Land anhand des Belegs prüfen und fehlende Angaben manuell ergänzen.',
-      ),
+      screen.getAllByText('Land bitte mit dem Beleg abgleichen.'),
     ).toHaveLength(2)
 
     fireEvent.click(sellerConfirm!)
@@ -158,7 +154,7 @@ describe('seller profile suggestions', () => {
       profile.street,
     )
     expect(screen.getByLabelText('IBAN')).toHaveValue(profile.iban)
-    expect(screen.getAllByText('Aus Einstellungen – prüfen')).toHaveLength(3)
+    expect(screen.getAllByText('Einstellungen · prüfen')).toHaveLength(3)
     expect(
       screen.queryByRole('button', { name: /dem Profil zuordnen/ }),
     ).not.toBeInTheDocument()
@@ -172,9 +168,7 @@ describe('seller profile suggestions', () => {
       expect(button).toBeInTheDocument()
       fireEvent.click(button!)
     }
-    expect(
-      screen.queryByText('Aus Einstellungen – prüfen'),
-    ).not.toBeInTheDocument()
+    expect(screen.queryByText('Einstellungen · prüfen')).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: /manuell übernehmen/ }),
     ).not.toBeInTheDocument()
@@ -196,7 +190,7 @@ describe('seller profile suggestions', () => {
     expect(
       screen.getByText('Name: Andere GmbH (Einstellungen: Fiktiv GmbH)'),
     ).toBeInTheDocument()
-    expect(screen.getAllByText('Aus Einstellungen – prüfen')).toHaveLength(3)
+    expect(screen.getAllByText('Einstellungen · prüfen')).toHaveLength(3)
   })
 
   it('explains an unchanged profile BIC paired with a different IBAN', () => {

@@ -74,7 +74,7 @@ describe('invoice review layout', () => {
     expect(priceField).toHaveClass('self-start')
     expect(unitField?.parentElement).toBe(priceField?.parentElement)
     expect(
-      screen.getByText(/Standardwert aus Einstellungen/),
+      screen.getByText('Einstellungen · prüfen'),
     ).toBeInTheDocument()
   })
 })

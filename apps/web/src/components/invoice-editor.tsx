@@ -20,7 +20,14 @@ import { InvoiceParties } from './invoice-editor-parties'
 import { InvoiceLines } from './invoice-editor-lines'
 import { InvoiceTotals } from './invoice-editor-totals'
 import { InvoicePayment } from './invoice-editor-payment'
-import type { CompletedReview } from './invoice-editor-review'
+import type {
+  CompletedReview,
+  InvoiceExportAlert,
+} from './invoice-editor-review'
+import type {
+  SellerProfileSaveOutcome,
+  SellerProfileSaveRequest,
+} from './invoice-editor-parties'
 import type { PdfViewerController } from '@/lib/pdf-source'
 import type { DraftField, InvoiceDraft, SellerProfile } from '@app/invoice-core'
 import { Button } from '@/components/ui/button'
@@ -31,6 +38,10 @@ type Props = {
   onChange: (draft: InvoiceDraft) => void
   onUpdate?: (update: (draft: InvoiceDraft) => InvoiceDraft) => void
   sellerProfile?: SellerProfile
+  exportAlert?: InvoiceExportAlert | null
+  onSaveSellerProfile?: (
+    request: SellerProfileSaveRequest,
+  ) => SellerProfileSaveOutcome
   viewerController?: PdfViewerController | null
   canGenerate?: boolean
   generating?: boolean
@@ -46,6 +57,8 @@ export function InvoiceEditor({
   onChange,
   onUpdate,
   sellerProfile = {},
+  exportAlert,
+  onSaveSellerProfile,
   viewerController,
   canGenerate = false,
   generating = false,
@@ -178,9 +191,9 @@ export function InvoiceEditor({
   const dateCopyAvailability = (target: 'deliveryDate' | 'dueDate') => {
     const reasons = [
       !invoiceDateReviewed &&
-        'Prüfen und bestätigen Sie zuerst ein gültiges Rechnungsdatum ohne widersprechende PDF-Angabe.',
+        'Rechnungsdatum muss gültig, bestätigt und ohne PDF-Widerspruch sein.',
       !emptyDate(draft[target].value) &&
-        'Dieses Feld enthält bereits einen Wert. Leeren Sie es zuerst; vorhandene Werte werden nicht überschrieben.',
+        'Feld zuerst leeren; vorhandene Werte werden nicht überschrieben.',
     ].filter(Boolean)
     return {
       canCopy: reasons.length === 0,
@@ -302,6 +315,7 @@ export function InvoiceEditor({
           reviewItems,
           completedReviews,
           selectedPath,
+          exportAlert: exportAlert ?? null,
           canGenerate,
           generating,
           onGenerate,
@@ -333,6 +347,7 @@ export function InvoiceEditor({
             type="button"
             size="sm"
             variant="outline"
+            aria-label="Rechnungsdatum übernehmen für Liefer-/Leistungsdatum"
             aria-disabled={!deliveryDateCopy.canCopy}
             aria-describedby={
               deliveryDateCopy.reason
@@ -344,7 +359,7 @@ export function InvoiceEditor({
               if (deliveryDateCopy.canCopy) copyInvoiceDate('deliveryDate')
             }}
           >
-            Rechnungsdatum als Leistungsdatum übernehmen
+            Rechnungsdatum übernehmen
           </Button>
           {deliveryDateCopy.reason && (
             <p
@@ -367,6 +382,7 @@ export function InvoiceEditor({
             type="button"
             size="sm"
             variant="outline"
+            aria-label="Rechnungsdatum übernehmen für Fällig am"
             aria-disabled={!dueDateCopy.canCopy}
             aria-describedby={
               dueDateCopy.reason
@@ -378,7 +394,7 @@ export function InvoiceEditor({
               if (dueDateCopy.canCopy) copyInvoiceDate('dueDate')
             }}
           >
-            Rechnungsdatum als Fälligkeit übernehmen
+            Rechnungsdatum übernehmen
           </Button>
           {dueDateCopy.reason && (
             <p
@@ -404,6 +420,7 @@ export function InvoiceEditor({
           applyUpdate,
           chooseAlternative,
           getBulkConfirmationControl,
+          ...(onSaveSellerProfile ? { onSaveSellerProfile } : {}),
         }}
       />
       <InvoiceLines

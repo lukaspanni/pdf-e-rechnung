@@ -51,10 +51,11 @@ values are rejected. The HTTP response reports `x-pdfa-validation` as `passed`,
 `skipped`, or `disabled`. Input PDFs are not converted; use a suitable PDF/A
 source. A PDF/A pass alone does not establish full ZUGFeRD conformance or
 visual/XML agreement.
-The web and desktop UI show the selected PDF/A mode before export, label skipped
-or disabled downloads as unchecked, and warn that PDF/A and full ZUGFeRD
-conformance are not established. The UI does not claim conformance for such
-output.
+The web UI retains the PDF/A setting. The desktop shows it only when veraPDF is
+bundled; without the validator, desktop exports skip PDF/A validation regardless
+of the saved preference, without changing that preference. Skipped or disabled
+downloads are labeled unchecked and warn that PDF/A and full ZUGFeRD conformance
+are not established. The UI does not claim conformance for such output.
 The UI refuses a success response with a missing, invalid, or unsolicited
 `skipped` status; older servers without this status must be upgraded. Cross-origin
 deployments must expose the `x-pdfa-validation` response header. The desktop

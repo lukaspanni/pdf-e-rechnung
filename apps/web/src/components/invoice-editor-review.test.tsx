@@ -469,7 +469,7 @@ describe('invoice review controls', () => {
         viewerController={viewerController}
       />,
     )
-    expect(screen.getAllByText('Aus Einstellungen – prüfen')).toHaveLength(2)
+    expect(screen.getAllByText('Einstellungen · prüfen')).toHaveLength(2)
     fireEvent.focus(container.querySelector('#invoice-seller-name')!)
     expect(viewerController.clearHighlights).toHaveBeenCalledOnce()
     expect(viewerController.scrollToSource).not.toHaveBeenCalled()

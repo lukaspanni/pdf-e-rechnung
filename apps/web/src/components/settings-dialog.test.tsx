@@ -37,6 +37,32 @@ describe('SettingsDialog', () => {
     )
   })
 
+  it('hides PDF/A controls when the desktop bundle definitively omits veraPDF', async () => {
+    const onSave = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <SettingsDialog
+        settings={{ invoiceNumberPatterns: [], skipPdfaValidation: false }}
+        onSave={onSave}
+        showPdfaValidationSetting={false}
+      />,
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    expect(
+      screen.queryByRole('checkbox', {
+        name: 'PDF/A-3b-Prüfung beim Export überspringen',
+      }),
+    ).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ skipPdfaValidation: false }),
+    )
+  })
+
   it('offers readable unit presets and saves custom codes with existing semantics', async () => {
     const onSave = vi.fn()
     const user = userEvent.setup()

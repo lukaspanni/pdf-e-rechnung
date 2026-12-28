@@ -176,6 +176,50 @@ describe('desktop e-invoice generator', () => {
     })
   })
 
+  it('preserves desktop HTTP 422 and adds actionable validation context', async () => {
+    const body = new TextEncoder().encode(
+      JSON.stringify({
+        error: {
+          code: 'VALIDATION_FAILED',
+          message: 'Generated invoice failed EN 16931 validation.',
+          details: ['PDF/A-3b: 6.2.11.4.1'],
+        },
+      }),
+    )
+    invoke.mockResolvedValue([1, 166, ...body])
+    const error: unknown = await createDesktopEInvoiceGenerator()
+      .generate(new Uint8Array([1]), reviewedProfileInvoice())
+      .catch((cause: unknown) => cause)
+
+    expect(error).toBeInstanceOf(EInvoiceGenerationError)
+    expect(error).toMatchObject({ kind: 'http', status: 422 })
+    expect(error).toHaveProperty(
+      'message',
+      expect.stringContaining(
+        'Der Rechnungsdienst hat die Rechnung wegen eines Validierungsfehlers (HTTP 422) abgelehnt.',
+      ),
+    )
+    expect(error).toHaveProperty(
+      'message',
+      expect.stringContaining(
+        'Generated invoice failed EN 16931 validation. PDF/A-3b: 6.2.11.4.1',
+      ),
+    )
+  })
+
+  it.each([0, 100, 600, 65535])(
+    'rejects malformed desktop error status %s without constructing an invalid Response',
+    async (status) => {
+      invoke.mockResolvedValue([status >> 8, status & 255])
+      await expect(
+        createDesktopEInvoiceGenerator().generate(
+          new Uint8Array([1]),
+          reviewedProfileInvoice(),
+        ),
+      ).rejects.toMatchObject({ code: 'DESKTOP_UNAVAILABLE' })
+    },
+  )
+
   it('shows actionable PDF/A validation details', async () => {
     const body = new TextEncoder().encode(
       JSON.stringify({
@@ -192,7 +236,10 @@ describe('desktop e-invoice generator', () => {
         new Uint8Array([1]),
         reviewedProfileInvoice(),
       ),
-    ).rejects.toMatchObject({ message: 'PDF/A invalid. PDF/A-3b: 6.2.11.4.1' })
+    ).rejects.toMatchObject({
+      message:
+        'Der Rechnungsdienst hat die Rechnung wegen eines Validierungsfehlers (HTTP 422) abgelehnt. Es wurde keine Datei heruntergeladen. Prüfen Sie die Rechnungsdaten und die PDF/A-Vorlage. Details vom Dienst: PDF/A invalid. PDF/A-3b: 6.2.11.4.1',
+    })
   })
 
   it('keeps desktop builds on IPC even without a Tauri bridge', async () => {

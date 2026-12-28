@@ -47,9 +47,12 @@ export function createDesktopEInvoiceGenerator(): EInvoiceGenerator {
         throw new EInvoiceGenerationError(unavailable, 'DESKTOP_UNAVAILABLE')
       const status = new DataView(bytes.buffer).getUint16(0)
       if (status !== 200) {
-        await throwGenerationError(
-          new Response(bytes.slice(2), { status: 400 }),
-        )
+        if (status < 200 || status > 599)
+          throw new EInvoiceGenerationError(unavailable, 'DESKTOP_UNAVAILABLE')
+        const body = bytes.slice(2)
+        const responseBody =
+          status === 204 || status === 205 || status === 304 ? null : body
+        await throwGenerationError(new Response(responseBody, { status }))
       }
       // EINV2 + one status byte is only emitted when explicitly requested.
       if (

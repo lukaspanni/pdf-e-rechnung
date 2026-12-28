@@ -24,6 +24,7 @@ import { Input } from '@/components/ui/input'
 type SettingsDialogProps = {
   settings: ExtractionSettings
   onSave: (settings: ExtractionSettings) => void
+  showPdfaValidationSetting?: boolean
 }
 
 const formatVatInput = (basisPoints: number) =>
@@ -32,7 +33,11 @@ const formatVatInput = (basisPoints: number) =>
     useGrouping: false,
   }).format(basisPoints / 100)
 
-export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
+export function SettingsDialog({
+  settings,
+  onSave,
+  showPdfaValidationSetting = true,
+}: SettingsDialogProps) {
   const [open, setOpen] = useState(false)
   const [patterns, setPatterns] = useState(settings.invoiceNumberPatterns)
   const [profile, setProfile] = useState<SellerProfile>(
@@ -133,45 +138,50 @@ export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
           </DialogDescription>
         </DialogHeader>
 
-        <section
-          aria-labelledby="pdfa-validation-heading"
-          className="border-b border-stone-200 pb-4"
-        >
-          <h3 id="pdfa-validation-heading" className="mb-2 text-sm font-medium">
-            PDF/A-Prüfung
-          </h3>
-          <div className="flex items-start gap-2">
-            <input
-              id="settings-skip-pdfa-validation"
-              name="settings-skip-pdfa-validation"
-              type="checkbox"
-              className="mt-1 size-4 accent-stone-800"
-              checked={skipPdfaValidation}
-              aria-describedby="settings-pdfa-validation-description"
-              onChange={(event) =>
-                setSkipPdfaValidation(event.currentTarget.checked)
-              }
-            />
-            <div className="grid gap-1">
-              <label
-                htmlFor="settings-skip-pdfa-validation"
-                className="text-sm font-medium"
-              >
-                PDF/A-3b-Prüfung beim Export überspringen
-              </label>
-              <p
-                id="settings-pdfa-validation-description"
-                className="text-sm text-stone-700"
-              >
-                Aktiviert (Standard): Die PDF/A-3b-Prüfung läuft nicht. PDF/A-
-                und ZUGFeRD-Konformität sind damit nicht nachgewiesen; die
-                Rechnungsdaten- und XML-Prüfungen bleiben aktiv. Deaktiviert:
-                Die PDF/A-Prüfung wird angefordert. Ist sie nicht verfügbar oder
-                nicht bestanden, wird kein PDF heruntergeladen.
-              </p>
+        {showPdfaValidationSetting && (
+          <section
+            aria-labelledby="pdfa-validation-heading"
+            className="border-b border-stone-200 pb-4"
+          >
+            <h3
+              id="pdfa-validation-heading"
+              className="mb-2 text-sm font-medium"
+            >
+              PDF/A-Prüfung
+            </h3>
+            <div className="flex items-start gap-2">
+              <input
+                id="settings-skip-pdfa-validation"
+                name="settings-skip-pdfa-validation"
+                type="checkbox"
+                className="mt-1 size-4 accent-stone-800"
+                checked={skipPdfaValidation}
+                aria-describedby="settings-pdfa-validation-description"
+                onChange={(event) =>
+                  setSkipPdfaValidation(event.currentTarget.checked)
+                }
+              />
+              <div className="grid gap-1">
+                <label
+                  htmlFor="settings-skip-pdfa-validation"
+                  className="text-sm font-medium"
+                >
+                  PDF/A-3b-Prüfung beim Export überspringen
+                </label>
+                <p
+                  id="settings-pdfa-validation-description"
+                  className="text-sm text-stone-700"
+                >
+                  Aktiviert (Standard): Die PDF/A-3b-Prüfung läuft nicht. PDF/A-
+                  und ZUGFeRD-Konformität sind damit nicht nachgewiesen; die
+                  Rechnungsdaten- und XML-Prüfungen bleiben aktiv. Deaktiviert:
+                  Die PDF/A-Prüfung wird angefordert. Ist sie nicht verfügbar
+                  oder nicht bestanden, wird kein PDF heruntergeladen.
+                </p>
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+        )}
 
         <section aria-labelledby="invoice-number-patterns-heading">
           <h3

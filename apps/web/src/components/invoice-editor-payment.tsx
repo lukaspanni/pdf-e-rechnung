@@ -1,5 +1,7 @@
+import { useState } from 'react'
 import {
   confirmPaymentReview,
+  editDraftField,
   invalidateDerivedDueDate,
   netDueDateSuggestion,
   profileAccountReleaseIsCurrent,
@@ -12,6 +14,7 @@ import { editPaymentClause } from './invoice-editor-payment-edit'
 import { PaymentClauses } from './invoice-editor-payment-clauses'
 import type {
   InvoiceDraft,
+  PayableSourceObservation,
   PaymentConditions,
   SellerProfile,
 } from '@app/invoice-core'
@@ -23,6 +26,85 @@ import type {
   UpdateInvoiceField,
 } from './invoice-editor-types'
 import { Button } from '@/components/ui/button'
+
+type PayableSuggestion =
+  | { kind: 'gross'; key: 'gross'; amountMinor: number }
+  | {
+      kind: 'observation'
+      key: string
+      amountMinor: number
+      observation: PayableSourceObservation
+    }
+
+function payableSuggestions(draft: InvoiceDraft): Array<PayableSuggestion> {
+  const gross = draft.grossTotalMinor.value
+  return [
+    ...(gross !== undefined && Number.isSafeInteger(gross) && gross >= 0
+      ? [{ kind: 'gross' as const, key: 'gross' as const, amountMinor: gross }]
+      : []),
+    ...(draft.payment.payableObservations ?? []).flatMap(
+      (observation, index) =>
+        !observation.ambiguous &&
+        Number.isSafeInteger(observation.amountMinor) &&
+        observation.amountMinor >= 0
+          ? [
+              {
+                kind: 'observation' as const,
+                key: `observation:${index}`,
+                amountMinor: observation.amountMinor,
+                observation,
+              },
+            ]
+          : [],
+    ),
+  ]
+}
+
+function suggestionFingerprint(suggestion: PayableSuggestion): string {
+  return JSON.stringify(suggestion)
+}
+
+function suggestionContextFingerprint(draft: InvoiceDraft): string {
+  return JSON.stringify([
+    draft.documentIdentity,
+    draft.sourcePdfIdentity,
+    draft.grossTotalMinor,
+    draft.currency,
+    draft.payment.payableObservations ?? [],
+    draft.payment.latestPayableObservations ?? [],
+    draft.payment.terms,
+    draft.payment.conditions,
+  ])
+}
+
+function suggestionCurrency(draft: InvoiceDraft): string | undefined {
+  const currency = draft.currency.value
+  if (!currency || !/^[A-Z]{3}$/.test(currency)) return undefined
+  const supportedValuesOf = Intl.supportedValuesOf
+  if (typeof supportedValuesOf !== 'function') return undefined
+  return supportedValuesOf('currency').includes(currency) ? currency : undefined
+}
+
+function formatSuggestionAmount(
+  amountMinor: number,
+  currency: string | undefined,
+): string {
+  const amount = BigInt(amountMinor)
+  const absolute = amount < 0n ? -amount : amount
+  const whole = (amount < 0n ? -1n : 1n) * (absolute / 100n)
+  const fraction = (absolute % 100n).toString().padStart(2, '0')
+  const formatter = new Intl.NumberFormat('de-DE', {
+    ...(currency
+      ? { style: 'currency' as const, currency }
+      : { style: 'decimal' as const }),
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })
+  return formatter
+    .formatToParts(whole)
+    .map((part) => (part.type === 'fraction' ? fraction : part.value))
+    .join('')
+}
 
 export function InvoicePayment({
   draft,
@@ -47,7 +129,42 @@ export function InvoicePayment({
   issueMessages: Map<string, string>
   getBulkConfirmationControl: GetBulkConfirmationControl
 }) {
+  const [selectedSuggestionKey, setSelectedSuggestionKey] = useState('gross')
   const netSuggestion = netDueDateSuggestion(draft)
+  const suggestions = payableSuggestions(draft)
+  const currency = suggestionCurrency(draft)
+  const selectedSuggestion =
+    suggestions.find(({ key }) => key === selectedSuggestionKey) ??
+    suggestions.find(({ kind }) => kind === 'gross')
+  const hasPayableValue = draft.payment.printedPayable?.value !== undefined
+  const adoptSuggestion = () => {
+    if (!selectedSuggestion) return
+    const fingerprint = suggestionFingerprint(selectedSuggestion)
+    const contextFingerprint = suggestionContextFingerprint(draft)
+    applyUpdate((current) => {
+      if (current.payment.printedPayable?.value !== undefined) return current
+      if (suggestionContextFingerprint(current) !== contextFingerprint)
+        return current
+      const currentSuggestion = payableSuggestions(current).find(
+        ({ key }) => key === selectedSuggestion.key,
+      )
+      if (
+        !currentSuggestion ||
+        suggestionFingerprint(currentSuggestion) !== fingerprint
+      )
+        return current
+      return {
+        ...current,
+        payment: {
+          ...current.payment,
+          printedPayable: editDraftField(
+            current.payment.printedPayable ?? { status: 'missing' },
+            currentSuggestion.amountMinor,
+          ),
+        },
+      }
+    })
+  }
   const changeAnchor = (
     kind: 'discount' | 'net',
     anchor: Extract<
@@ -127,10 +244,69 @@ export function InvoicePayment({
           onChange={(v) => update('payment.printedPayable', v, true)}
           numeric
         />
+        {suggestions.length > 0 && (
+          <div className="mt-2 grid gap-2">
+            <label
+              htmlFor="invoice-payment-payable-suggestion"
+              className="text-xs font-medium text-stone-700"
+            >
+              Zahlbetrag-Vorschlag
+            </label>
+            <select
+              id="invoice-payment-payable-suggestion"
+              name="invoice-payment-payable-suggestion"
+              aria-label="Zahlbetrag-Vorschlag"
+              className="h-8 w-full min-w-0 rounded-md border border-stone-300 bg-white px-2 text-sm text-stone-900"
+              value={selectedSuggestion?.key ?? ''}
+              onChange={(event) =>
+                setSelectedSuggestionKey(event.currentTarget.value)
+              }
+            >
+              {!selectedSuggestion && (
+                <option value="">Kein Vorschlag ausgewählt</option>
+              )}
+              {suggestions.map((suggestion) => (
+                <option key={suggestion.key} value={suggestion.key}>
+                  {suggestion.kind === 'gross'
+                    ? `Bruttosumme · ${formatSuggestionAmount(suggestion.amountMinor, currency)}`
+                    : `PDF-Hinweis · Seite ${suggestion.observation.source.page} · ${formatSuggestionAmount(suggestion.amountMinor, currency)}`}
+                </option>
+              ))}
+            </select>
+            {selectedSuggestion?.kind === 'gross' ? (
+              <p className="text-xs text-stone-700">
+                Unbestätigter Vorschlag aus Bruttosumme; nicht separat in der
+                PDF geprüft.
+              </p>
+            ) : selectedSuggestion?.kind === 'observation' ? (
+              <p className="text-xs text-stone-700">
+                Unbestätigter PDF-Hinweis; Fundstelle unten anzeigen.
+              </p>
+            ) : null}
+            {hasPayableValue ? (
+              <p className="text-xs text-stone-700">
+                Ein vorhandener Zahlbetrag bleibt unverändert; Vorschläge
+                überschreiben ihn nicht.
+              </p>
+            ) : (
+              <Button
+                id="invoice-payment-payable-suggestion-adopt"
+                name="invoice-payment-payable-suggestion-adopt"
+                type="button"
+                size="sm"
+                variant="outline"
+                className="w-fit"
+                disabled={!selectedSuggestion}
+                onClick={adoptSuggestion}
+              >
+                Vorschlag übernehmen
+              </Button>
+            )}
+          </div>
+        )}
         <p className="text-xs text-stone-700">
-          Den tatsächlich ohne Bedingungen fälligen Betrag separat eingeben;
-          Skontobeträge sind bedingt. Anzahlungen und Rundungsabweichungen
-          werden nicht unterstützt.
+          Unbedingten Zahlbetrag prüfen; Skonto ist bedingt. Anzahlungen und
+          Rundungsabweichungen werden nicht unterstützt.
         </p>
         {Boolean(draft.payment.payableObservations?.length) && (
           <ul className="mt-2 text-xs text-stone-700">
@@ -141,12 +317,18 @@ export function InvoicePayment({
                   className="underline"
                   onClick={() =>
                     selectField('payment.printedPayable', {
-                      value: observation.amountMinor,
+                      ...(Number.isSafeInteger(observation.amountMinor) &&
+                      observation.amountMinor >= 0
+                        ? { value: observation.amountMinor }
+                        : {}),
                       status: 'extracted',
                       source: observation.source,
                     })
                   }
                 >
+                  {observation.ambiguous
+                    ? 'Mehrdeutiger Hinweis · '
+                    : 'PDF-Hinweis · '}
                   Seite {observation.source.page}:{' '}
                   {observation.source.sourceText}
                 </button>

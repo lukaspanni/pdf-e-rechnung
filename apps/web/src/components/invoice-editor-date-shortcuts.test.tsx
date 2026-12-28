@@ -11,8 +11,13 @@ import {
 import { InvoiceEditor } from './invoice-editor'
 import type { InvoiceDraft } from '@app/invoice-core'
 
-const deliveryCopyName = 'Rechnungsdatum als Leistungsdatum übernehmen'
-const dueCopyName = 'Rechnungsdatum als Fälligkeit übernehmen'
+const visibleCopyLabel = 'Rechnungsdatum übernehmen'
+const deliveryCopyName = 'Rechnungsdatum übernehmen für Liefer-/Leistungsdatum'
+const dueCopyName = 'Rechnungsdatum übernehmen für Fällig am'
+const invoiceDateHint =
+  'Rechnungsdatum muss gültig, bestätigt und ohne PDF-Widerspruch sein.'
+const populatedFieldHint =
+  'Feld zuerst leeren; vorhandene Werte werden nicht überschrieben.'
 
 function draftWithReviewedInvoiceDate(): InvoiceDraft {
   const draft = createInvoiceDraft()
@@ -45,6 +50,10 @@ describe('invoice-date copy shortcuts', () => {
     const draft = draftWithReviewedInvoiceDate()
     render(<StatefulEditor initial={draft} onDraftChange={onDraftChange} />)
 
+    expect(screen.getAllByText(visibleCopyLabel)).toHaveLength(2)
+    expect(screen.getByRole('button', { name: deliveryCopyName })).toBeVisible()
+    expect(screen.getByRole('button', { name: dueCopyName })).toBeVisible()
+
     fireEvent.click(screen.getByRole('button', { name: deliveryCopyName }))
     expect(screen.getByLabelText('Liefer-/Leistungsdatum')).toHaveValue(
       '2026-10-10',
@@ -75,11 +84,7 @@ describe('invoice-date copy shortcuts', () => {
       expect(button).toHaveAttribute('aria-disabled', 'true')
       expect(button).toHaveAttribute('aria-describedby')
     }
-    expect(
-      screen.getAllByText(
-        'Prüfen und bestätigen Sie zuerst ein gültiges Rechnungsdatum ohne widersprechende PDF-Angabe.',
-      ),
-    ).toHaveLength(2)
+    expect(screen.getAllByText(invoiceDateHint)).toHaveLength(2)
     unreviewedView.unmount()
 
     const invalid = draftWithReviewedInvoiceDate()
@@ -144,11 +149,7 @@ describe('invoice-date copy shortcuts', () => {
     const dueButton = screen.getByRole('button', { name: dueCopyName })
     expect(deliveryButton).toHaveAttribute('aria-disabled', 'true')
     expect(dueButton).toHaveAttribute('aria-disabled', 'true')
-    expect(
-      screen.getAllByText(
-        'Dieses Feld enthält bereits einen Wert. Leeren Sie es zuerst; vorhandene Werte werden nicht überschrieben.',
-      ),
-    ).toHaveLength(2)
+    expect(screen.getAllByText(populatedFieldHint)).toHaveLength(2)
     fireEvent.click(deliveryButton)
     fireEvent.click(dueButton)
     expect(onDraftChange).not.toHaveBeenCalled()

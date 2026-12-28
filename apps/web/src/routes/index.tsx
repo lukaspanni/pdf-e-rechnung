@@ -2,22 +2,21 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { FileUp, LoaderCircle, Upload } from 'lucide-react'
 import { createFileRoute } from '@tanstack/react-router'
 import { runInvoiceExtraction } from '@app/invoice-extraction'
-import {
-  applySellerProfile,
-  effectiveInvoiceLines,
-  invalidateExportReviews,
-  verifyInvoiceDraft,
-} from '@app/invoice-core'
-import type { InvoiceDraft, VerifiedInvoice } from '@app/invoice-core'
+import { applySellerProfile, invalidateExportReviews } from '@app/invoice-core'
+import { useInvoiceExport } from './-use-invoice-export'
+import { useSellerProfileSave } from './-use-seller-profile-save'
+import type { InvoiceDraft } from '@app/invoice-core'
 import type { DocumentModel } from '@app/pdf-core'
 import type { DragEvent } from 'react'
 import type { PdfViewerController } from '@/lib/pdf-source'
 import type { ExtractionSettings } from '@/lib/extraction-settings'
 import type { EInvoiceGenerator } from '@/lib/einvoice-generator'
+import type { PdfaCapability } from '@/lib/pdfa-capability'
 import {
   loadExtractionSettingsState,
   saveExtractionSettings,
 } from '@/lib/extraction-settings'
+import { readPdfaCapability } from '@/lib/pdfa-capability'
 import { InvoiceEditor } from '@/components/invoice-editor'
 import { PdfViewer } from '@/components/pdf-viewer'
 import { Button } from '@/components/ui/button'
@@ -40,8 +39,10 @@ export const Route = createFileRoute('/')({ component: Home })
 
 export function Home({
   generator = eInvoiceGenerator,
+  loadCapability = readPdfaCapability,
 }: {
   generator?: EInvoiceGenerator
+  loadCapability?: () => Promise<PdfaCapability>
 } = {}) {
   const inputRef = useRef<HTMLInputElement>(null)
   const viewerRef = useRef<PdfViewerController>(null)
@@ -49,11 +50,11 @@ export function Home({
   const [fileGeneration, setFileGeneration] = useState(0)
   const activeFileGeneration = useRef(0)
   const [error, setError] = useState<string | null>(null)
-  const [exportWarning, setExportWarning] = useState<string | null>(null)
   const [viewerError, setViewerError] = useState(false)
   const [viewerAttempt, setViewerAttempt] = useState(0)
-  const [exporting, setExporting] = useState(false)
   const [draft, setDraft] = useState<InvoiceDraft | null>(null)
+  const draftRef = useRef(draft)
+  draftRef.current = draft
   const [initialSettings] = useState(loadExtractionSettingsState)
   const [settings, setSettings] = useState<ExtractionSettings>(
     initialSettings.settings,
@@ -61,6 +62,9 @@ export function Home({
   const [settingsProblem, setSettingsProblem] = useState<string | null>(
     initialSettings.problem,
   )
+  const [pdfaCapability, setPdfaCapability] = useState<PdfaCapability>({
+    kind: 'unknown',
+  })
   const settingsRef = useRef(settings)
   settingsRef.current = settings
   const [loadedDocument, setLoadedDocument] = useState<DocumentModel | null>(
@@ -72,43 +76,47 @@ export function Home({
   const [narrowWorkspace, setNarrowWorkspace] = useState(false)
   const activeFileRef = useRef<File | null>(null)
   const extractionGeneration = useRef(0)
-  const exportGeneration = useRef(0)
+  const {
+    verifiedInvoice,
+    exporting,
+    exportAlert,
+    invalidateExport,
+    generateZugferd,
+  } = useInvoiceExport({
+    draft,
+    file,
+    extracting,
+    extractionError,
+    generator,
+    pdfaCapability,
+    skipPdfaValidation: settings.skipPdfaValidation,
+    onExportStart: () => setError(null),
+  })
+  const saveSellerProfile = useSellerProfileSave({
+    draftRef,
+    settingsRef,
+    setSettings,
+    setSettingsProblem,
+  })
+  useEffect(() => {
+    let active = true
+    void loadCapability()
+      .then((capability) => {
+        if (active) setPdfaCapability(capability)
+      })
+      .catch(() => {
+        if (active) setPdfaCapability({ kind: 'unknown' })
+      })
+    return () => {
+      active = false
+    }
+  }, [loadCapability])
   useEffect(() => {
     const updateLayout = () => setNarrowWorkspace(window.innerWidth < 900)
     updateLayout()
     window.addEventListener('resize', updateLayout)
     return () => window.removeEventListener('resize', updateLayout)
   }, [])
-  let verifiedInvoice: VerifiedInvoice | null = null
-  if (draft) {
-    try {
-      verifiedInvoice = verifyInvoiceDraft(draft)
-    } catch {
-      verifiedInvoice = null
-    }
-  }
-  if (extracting || extractionError) verifiedInvoice = null
-  if (draft) {
-    const reviewComplete = (value: unknown): boolean => {
-      if (!value || typeof value !== 'object') return true
-      if ('status' in value) {
-        const field = value as { status: string; value?: unknown }
-        return (
-          !['extracted', 'uncertain', 'profile-suggested'].includes(
-            field.status,
-          ) && !('competingEvidence' in value && value.competingEvidence)
-        )
-      }
-      return Object.values(value).every(reviewComplete)
-    }
-    if (
-      verifiedInvoice &&
-      !reviewComplete({ ...draft, lines: effectiveInvoiceLines(draft) })
-    ) {
-      verifiedInvoice = null
-    }
-  }
-
   const extractCandidates = useCallback(
     (document: DocumentModel) => {
       if (
@@ -125,7 +133,7 @@ export function Home({
     if (!loadedDocument) return
     const generation = ++extractionGeneration.current
     const isCurrent = () => generation === extractionGeneration.current
-    exportGeneration.current += 1
+    invalidateExport()
     setExtracting(true)
     setExtractionError(false)
     void (async () => {
@@ -163,39 +171,47 @@ export function Home({
     return () => {
       if (isCurrent()) extractionGeneration.current += 1
     }
-  }, [loadedDocument, settings.invoiceNumberPatterns, extractionRun])
+  }, [
+    loadedDocument,
+    settings.invoiceNumberPatterns,
+    extractionRun,
+    invalidateExport,
+  ])
 
-  const updateSettings = useCallback((next: ExtractionSettings) => {
-    exportGeneration.current += 1
-    setSettingsProblem(saveExtractionSettings(next))
-    const previous = settingsRef.current
-    const patternsChanged =
-      JSON.stringify(previous.invoiceNumberPatterns) !==
-      JSON.stringify(next.invoiceNumberPatterns)
-    if (patternsChanged) {
-      extractionGeneration.current += 1
-      if (activeFileRef.current) setExtracting(true)
-    }
-    const normalized = {
-      ...next,
-      invoiceNumberPatterns: patternsChanged
-        ? next.invoiceNumberPatterns
-        : previous.invoiceNumberPatterns,
-    }
-    settingsRef.current = normalized
-    setSettings(normalized)
-    const today = localCalendarDate(new Date())
-    setDraft((current) =>
-      current
-        ? invalidateExportReviews(
-            applySellerProfile(
-              applyInvoiceDefaults(current, normalized, today),
-              normalized.sellerProfile ?? {},
-            ),
-          )
-        : null,
-    )
-  }, [])
+  const updateSettings = useCallback(
+    (next: ExtractionSettings) => {
+      invalidateExport()
+      setSettingsProblem(saveExtractionSettings(next))
+      const previous = settingsRef.current
+      const patternsChanged =
+        JSON.stringify(previous.invoiceNumberPatterns) !==
+        JSON.stringify(next.invoiceNumberPatterns)
+      if (patternsChanged) {
+        extractionGeneration.current += 1
+        if (activeFileRef.current) setExtracting(true)
+      }
+      const normalized = {
+        ...next,
+        invoiceNumberPatterns: patternsChanged
+          ? next.invoiceNumberPatterns
+          : previous.invoiceNumberPatterns,
+      }
+      settingsRef.current = normalized
+      setSettings(normalized)
+      const today = localCalendarDate(new Date())
+      setDraft((current) =>
+        current
+          ? invalidateExportReviews(
+              applySellerProfile(
+                applyInvoiceDefaults(current, normalized, today),
+                normalized.sellerProfile ?? {},
+              ),
+            )
+          : null,
+      )
+    },
+    [invalidateExport],
+  )
 
   const handleViewerError = useCallback(() => {
     if (
@@ -208,8 +224,7 @@ export function Home({
 
   function selectFile(candidate: File | undefined) {
     if (!candidate) return
-    setExportWarning(null)
-    exportGeneration.current += 1
+    invalidateExport()
     activeFileGeneration.current += 1
     setFileGeneration(activeFileGeneration.current)
     extractionGeneration.current += 1
@@ -239,69 +254,17 @@ export function Home({
     selectFile(event.dataTransfer.files[0])
   }
 
-  async function generateZugferd() {
-    if (!file || !verifiedInvoice) return
-    const generation = exportGeneration.current
-    const skipPdfaValidation = settings.skipPdfaValidation ?? true
-    setExporting(true)
-    setError(null)
-    setExportWarning(null)
-    try {
-      const result = await generator.generate(
-        new Uint8Array(await file.arrayBuffer()),
-        verifiedInvoice,
-        ...(skipPdfaValidation ? [{ skipPdfaValidation: true }] : []),
-      )
-      if (generation !== exportGeneration.current) return
-      if (!skipPdfaValidation && result.pdfaValidation !== 'passed') {
-        throw new Error(
-          result.pdfaValidation === 'disabled'
-            ? 'Die PDF/A-Prüfung ist in diesem Dienst deaktiviert. Die Rechnung wurde nicht heruntergeladen. Aktivieren Sie das Überspringen in den Einstellungen oder verwenden Sie einen Dienst mit aktiver PDF/A-Prüfung.'
-            : 'Die PDF/A-Prüfung wurde nicht bestätigt. Die Rechnung wurde nicht heruntergeladen.',
-        )
-      }
-      const url = URL.createObjectURL(
-        new Blob([Uint8Array.from(result.pdf).buffer], {
-          type: 'application/pdf',
-        }),
-      )
-      const download = document.createElement('a')
-      download.href = url
-      download.download = `${file.name.replace(/\.pdf$/i, '')}-${result.pdfaValidation === 'passed' ? 'zugferd' : 'pdfa-ungeprueft'}.pdf`
-      download.click()
-      URL.revokeObjectURL(url)
-      if (result.pdfaValidation !== 'passed') {
-        setExportWarning(
-          `${result.pdfaValidation === 'disabled' ? 'Die PDF/A-Prüfung ist in diesem Dienst deaktiviert.' : 'Die PDF/A-Prüfung wurde für diesen Export übersprungen.'} Die heruntergeladene Datei ist nicht auf PDF/A-Konformität geprüft und nicht als ZUGFeRD-konform nachgewiesen, auch wenn ihre Metadaten etwas anderes ausweisen.`,
-        )
-      }
-    } catch (caught) {
-      setError(
-        caught instanceof Error
-          ? caught.message
-          : 'Der ZUGFeRD-Export ist fehlgeschlagen.',
-      )
-    } finally {
-      setExporting(false)
-    }
-  }
-
   return (
     <div className="h-dvh overflow-hidden bg-stone-100 text-stone-950">
       <header className="border-b border-stone-300 bg-stone-50">
         <div className="flex h-12 items-center justify-between px-4">
           <h1 className="text-base font-semibold">PDF E-Rechnung</h1>
           <div className="flex items-center gap-2">
-            <p
-              role="status"
-              className="max-w-40 text-right text-xs text-stone-700"
-            >
-              PDF/A-Prüfung:{' '}
-              {(settings.skipPdfaValidation ?? true)
-                ? 'wird übersprungen'
-                : 'angefordert'}
-            </p>
-            <SettingsDialog settings={settings} onSave={updateSettings} />
+            <SettingsDialog
+              settings={settings}
+              onSave={updateSettings}
+              showPdfaValidationSetting={pdfaCapability.kind !== 'disabled'}
+            />
           </div>
         </div>
       </header>
@@ -374,7 +337,7 @@ export function Home({
                     variant="outline"
                     disabled={extracting}
                     onClick={() => {
-                      exportGeneration.current += 1
+                      invalidateExport()
                       extractionGeneration.current += 1
                       setExtracting(true)
                       setExtractionRun((run) => run + 1)
@@ -396,14 +359,6 @@ export function Home({
                 </Button>
               </div>
             </div>
-            {exportWarning && (
-              <p
-                role="alert"
-                className="mb-2 border border-amber-400 bg-amber-50 px-3 py-2 text-sm text-stone-950"
-              >
-                {exportWarning}
-              </p>
-            )}
             {draft && extractionError && (
               <p className="mb-2 text-sm text-red-700" role="alert">
                 Die erneute Auswertung ist fehlgeschlagen. Bitte erneut
@@ -483,9 +438,12 @@ export function Home({
                           <InvoiceEditor
                             key={fileGeneration}
                             draft={draft}
-                            onChange={setDraft}
+                            onChange={(next) => {
+                              invalidateExport()
+                              setDraft(next)
+                            }}
                             onUpdate={(update) => {
-                              exportGeneration.current += 1
+                              invalidateExport()
                               const today = localCalendarDate(new Date())
                               setDraft((current) =>
                                 current
@@ -503,9 +461,11 @@ export function Home({
                               )
                             }}
                             sellerProfile={settings.sellerProfile ?? {}}
+                            onSaveSellerProfile={saveSellerProfile}
                             viewerController={viewerRef.current}
                             canGenerate={Boolean(verifiedInvoice)}
                             generating={exporting}
+                            exportAlert={exportAlert}
                             onGenerate={() => void generateZugferd()}
                           />
                         ) : (
@@ -555,11 +515,6 @@ export function Home({
               </>
             )}
           </section>
-        )}
-        {error && file && (
-          <p className="mt-3 text-sm text-red-700" role="alert">
-            {error}
-          </p>
         )}
       </main>
     </div>

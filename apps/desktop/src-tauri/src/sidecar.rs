@@ -52,9 +52,10 @@ pub fn generate(
         .and_then(|path| path.parent().map(Path::to_path_buf))
         .map(|dir| dir.join(format!("einvoice-api{}", std::env::consts::EXE_SUFFIX)))
         .ok_or_else(|| UNAVAILABLE.to_string())?;
+    let command = sidecar_command(&executable, &resource)?;
     run_sidecar(
         processes,
-        sidecar_command(&executable, &resource),
+        command,
         pdf,
         invoice,
         Duration::from_secs(15),
@@ -62,9 +63,18 @@ pub fn generate(
     )
 }
 
-fn sidecar_command(executable: &Path, resource: &Path) -> Command {
+pub fn pdfa_validation_enabled(resource: &Path) -> std::io::Result<bool> {
+    let marker = resource.join("pdfa/validation-enabled.txt");
+    match std::fs::metadata(marker) {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+fn sidecar_command(executable: &Path, resource: &Path) -> Result<Command, String> {
+    let pdfa_enabled = pdfa_validation_enabled(resource).map_err(|_| UNAVAILABLE.to_string())?;
     let mut command = Command::new(executable);
-    let pdfa_enabled = resource.join("pdfa/validation-enabled.txt").is_file();
     command
         .arg("--desktop-ipc")
         .env("EINVOICE_PDFA_ENABLED", pdfa_enabled.to_string())
@@ -79,7 +89,7 @@ fn sidecar_command(executable: &Path, resource: &Path) -> Command {
             "EINVOICE_VERAPDF_JAR",
             resource.join("pdfa/verapdf/bin/cli-1.30.4.jar"),
         );
-    command
+    Ok(command)
 }
 
 fn run_sidecar(
@@ -275,17 +285,37 @@ mod tests {
 
     #[test]
     fn configures_standalone_sidecar_and_schema_directory() {
-        let command = sidecar_command(Path::new("sidecar"), Path::new("resources"));
+        let resource = tempfile::tempdir().unwrap();
+        let command = sidecar_command(Path::new("sidecar"), resource.path()).unwrap();
         assert_eq!(command.get_args().collect::<Vec<_>>(), ["--desktop-ipc"]);
         assert!(command.get_envs().any(|(key, value)| {
             key == "EINVOICE_DESKTOP_RESOURCE_DIR"
-                && value.is_some_and(|value| value == "resources")
+                && value.is_some_and(|value| value == resource.path())
         }));
         assert!(command.get_envs().any(|(key, value)| {
             key == "EINVOICE_VERAPDF_JAR"
                 && value.is_some_and(|value| {
-                    value == Path::new("resources").join("pdfa/verapdf/bin/cli-1.30.4.jar")
+                    value == resource.path().join("pdfa/verapdf/bin/cli-1.30.4.jar")
                 })
+        }));
+        assert!(command.get_envs().any(|(key, value)| {
+            key == "EINVOICE_PDFA_ENABLED" && value.is_some_and(|value| value == "false")
+        }));
+    }
+
+    #[test]
+    fn marker_is_the_shared_pdfa_capability_source() {
+        let resource = tempfile::tempdir().unwrap();
+        assert!(!pdfa_validation_enabled(resource.path()).unwrap());
+
+        let pdfa = resource.path().join("pdfa");
+        std::fs::create_dir(&pdfa).unwrap();
+        std::fs::write(pdfa.join("validation-enabled.txt"), "").unwrap();
+        assert!(pdfa_validation_enabled(resource.path()).unwrap());
+
+        let command = sidecar_command(Path::new("sidecar"), resource.path()).unwrap();
+        assert!(command.get_envs().any(|(key, value)| {
+            key == "EINVOICE_PDFA_ENABLED" && value.is_some_and(|value| value == "true")
         }));
     }
 

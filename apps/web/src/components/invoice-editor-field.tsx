@@ -1,7 +1,7 @@
 import { AlertCircle, CheckCircle2, Circle, Info } from 'lucide-react'
 import { formatMoney } from '@app/invoice-core'
 import { UnitCodeControl } from './unit-code-control'
-import type { DraftField } from '@app/invoice-core'
+import type { DraftField, ExtractionStatus } from '@app/invoice-core'
 import type { BulkConfirmSection } from './invoice-editor-bulk-confirm'
 import type { BulkConfirmationControl } from './invoice-editor-types'
 import { fieldNeedsReview } from '@/lib/review'
@@ -41,6 +41,24 @@ type FieldProps = {
 }
 
 export const fieldId = (path: string) => `invoice-${path.replaceAll('.', '-')}`
+
+const statusLabels: Record<ExtractionStatus, string> = {
+  extracted: 'erkannt',
+  uncertain: 'prüfen',
+  'profile-suggested': 'prüfen',
+  'user-confirmed': 'bestätigt',
+  'user-edited': 'bearbeitet',
+  missing: 'nicht erkannt',
+}
+
+const statusDescriptions: Record<ExtractionStatus, string> = {
+  extracted: 'erkannt, aber noch nicht bestätigt',
+  uncertain: 'unsicher und zu prüfen',
+  'profile-suggested': 'vorgeschlagen und zu prüfen',
+  'user-confirmed': 'bestätigt',
+  'user-edited': 'manuell bearbeitet',
+  missing: 'nicht erkannt',
+}
 
 export function Field({
   path,
@@ -143,6 +161,22 @@ export function Field({
   ]
     .filter(Boolean)
     .join(' · ')
+  const settingsOrigin =
+    field.origin === 'settings-default' || field.origin === 'settings-profile'
+  const originLabel = settingsOrigin
+    ? field.origin === 'settings-default' && path === 'issueDate'
+      ? 'Lokales Datum'
+      : 'Einstellungen'
+    : undefined
+  const provenanceDetails =
+    field.origin === 'settings-default'
+      ? `Ursprünglicher Vorschlag: ${path === 'issueDate' ? 'lokales Datum bei Erkennung' : 'Standardwert aus Einstellungen'}; nicht aus PDF übernommen. Status: ${statusDescriptions[field.status]}.`
+      : field.origin === 'settings-profile'
+        ? `Vorschlag aus Einstellungen zum Rechnungsstellerprofil; nicht aus PDF übernommen. Status: ${statusDescriptions[field.status]}.`
+        : undefined
+  const tooltipDetails = [provenanceDetails, details]
+    .filter(Boolean)
+    .join(' · ')
   const statusIcon = needsReview ? (
     <AlertCircle className="size-3.5 text-amber-700" aria-hidden="true" />
   ) : field.status === 'missing' ? (
@@ -211,34 +245,15 @@ export function Field({
         <span className="flex min-h-7 items-center justify-between gap-2 font-normal text-stone-500">
           <span className="flex min-w-0 items-center gap-1">
             {statusIcon}
-            {field.status === 'missing' && <span>Nicht erkannt</span>}
-            {field.origin === 'settings-default' && (
+            {field.status === 'missing' && !settingsOrigin && (
+              <span>Nicht erkannt</span>
+            )}
+            {originLabel && (
               <span>
-                {field.status !== 'profile-suggested' &&
-                  'Ursprünglicher Vorschlag: '}
-                {path === 'issueDate'
-                  ? field.status === 'profile-suggested'
-                    ? 'Lokales Datum bei Erkennung'
-                    : 'lokales Datum'
-                  : 'Standardwert aus Einstellungen'}
-                {' – nicht aus PDF'}
-                {field.status === 'profile-suggested'
-                  ? ' – prüfen'
-                  : field.status === 'user-edited'
-                    ? ' – bearbeitet'
-                    : ' – bestätigt'}
+                {originLabel} · {statusLabels[field.status]}
               </span>
             )}
-            {field.origin === 'settings-profile' && (
-              <span>
-                {field.status === 'profile-suggested'
-                  ? 'Aus Einstellungen – prüfen'
-                  : field.status === 'user-edited'
-                    ? 'Aus Einstellungen – bearbeitet'
-                    : 'Aus Einstellungen – bestätigt'}
-              </span>
-            )}
-            {details && (
+            {tooltipDetails && (
               <span className="inline-flex items-center gap-1">
                 {shortDetails && <span>{shortDetails}</span>}
                 <TooltipProvider>
@@ -249,13 +264,13 @@ export function Field({
                         name={`${id}-details`}
                         type="button"
                         className="text-stone-500 hover:text-stone-900 focus-visible:outline-2 focus-visible:outline-stone-600"
-                        aria-label={`Details zu ${label}: ${details}`}
+                        aria-label={`Details zu ${label}: ${tooltipDetails}`}
                         onClick={(event) => event.preventDefault()}
                       >
                         <Info className="size-3.5" aria-hidden="true" />
                       </button>
                     </TooltipTrigger>
-                    <TooltipContent>{details}</TooltipContent>
+                    <TooltipContent>{tooltipDetails}</TooltipContent>
                   </Tooltip>
                 </TooltipProvider>
               </span>

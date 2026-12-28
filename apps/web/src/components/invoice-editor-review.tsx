@@ -14,6 +14,8 @@ import { Button } from '@/components/ui/button'
 
 export type CompletedReview = ReviewIssue & { fingerprint: string }
 
+export type InvoiceExportAlert = { kind: 'warning'; message: string }
+
 export function reviewFieldFingerprint(
   draft: InvoiceDraft,
   path: string,
@@ -32,6 +34,7 @@ export function InvoiceReview({
   canGenerate,
   generating,
   onGenerate,
+  exportAlert,
 }: {
   draft: InvoiceDraft
   reviewQueue: Array<ReviewIssue>
@@ -41,6 +44,7 @@ export function InvoiceReview({
   canGenerate: boolean
   generating: boolean
   onGenerate?: (() => void) | undefined
+  exportAlert?: InvoiceExportAlert | null
 }) {
   const reviewTarget = (path: string) => {
     if (path === 'global') return 'Allgemeine Prüfung'
@@ -194,6 +198,14 @@ export function InvoiceReview({
                 : 'ZUGFeRD herunterladen'}
             </Button>
           </div>
+          {exportAlert && (
+            <p
+              role="status"
+              className="mt-2 border border-amber-400 bg-amber-50 px-3 py-2 text-sm text-stone-950"
+            >
+              {exportAlert.message}
+            </p>
+          )}
         </div>
       </div>
       {reviewItems.length > 0 && (

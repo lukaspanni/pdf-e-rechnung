@@ -108,6 +108,16 @@ describe('desktop private pipe protocol', () => {
     expect(disabled.subarray(2, 8).toString()).toBe('EINV2\n')
     expect(disabled[8]).toBe(3)
     expect(disabled.subarray(9, 14).toString()).toBe('%PDF-')
+    const disabledAndSkipped = await runSidecar(
+      envelope(true, true),
+      undefined,
+      true,
+      false,
+    )
+    expect(disabledAndSkipped.readUInt16BE()).toBe(200)
+    expect(disabledAndSkipped.subarray(2, 8).toString()).toBe('EINV2\n')
+    expect(disabledAndSkipped[8]).toBe(3)
+    expect(disabledAndSkipped.subarray(9, 14).toString()).toBe('%PDF-')
     const skipped = await runSidecar(
       envelope(true, true),
       undefined,
