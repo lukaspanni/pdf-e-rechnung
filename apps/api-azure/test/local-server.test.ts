@@ -1,12 +1,13 @@
 import { readFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mockInvoice } from '../../../packages/invoice-core/src/mock-invoice'
 import { reviewedSyntheticPayload } from '../../../packages/invoice-core/test/reviewed-payload-fixture'
 import { createLocalServer } from '../src/local-server'
 
 describe('local Node API', () => {
-  const server = createLocalServer(() => Promise.resolve({ kind: 'compliant' }))
+  const validator = vi.fn(() => Promise.resolve({ kind: 'compliant' as const }))
+  const server = createLocalServer(validator)
   afterEach(async () => {
     if (server.listening) {
       await new Promise<void>((resolve, reject) =>
@@ -45,6 +46,34 @@ describe('local Node API', () => {
     const result = new Uint8Array(await response.arrayBuffer())
     expect(result.slice(0, 5)).toEqual(new Uint8Array([37, 80, 68, 70, 45]))
     expect(result.length).toBeGreaterThan(10_000)
+  }, 30_000)
+
+  it('forwards the per-export option over local HTTP', async () => {
+    const sourcePdf = await readFile(
+      new URL('../../../test-data/sample-invoice.pdf', import.meta.url),
+    )
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    if (!address || typeof address === 'string')
+      throw new Error('Missing address')
+    const form = new FormData()
+    form.set('pdf', new Blob([Uint8Array.from(sourcePdf).buffer]), 'source.pdf')
+    form.set(
+      'invoice',
+      JSON.stringify(reviewedSyntheticPayload(mockInvoice, 35700)),
+    )
+    form.set('skipPdfaValidation', 'true')
+    validator.mockClear()
+    const response = await fetch(
+      `http://127.0.0.1:${address.port}/api/einvoices/generate`,
+      { method: 'POST', body: form },
+    )
+    expect(response.status).toBe(200)
+    expect(response.headers.get('x-pdfa-validation')).toBe('skipped')
+    expect(response.headers.get('access-control-expose-headers')).toBe(
+      'x-pdfa-validation',
+    )
+    expect(validator).not.toHaveBeenCalled()
   }, 30_000)
 
   it('rejects non-multipart HTTP requests', async () => {

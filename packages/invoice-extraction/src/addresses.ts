@@ -1,3 +1,4 @@
+import { resolveCountryCode, resolveExplicitCountryCode } from './country-codes'
 import {
   addressLines,
   adjacentLine,
@@ -11,8 +12,13 @@ import {
 } from './address-lines'
 import type { AddressLine } from './address-lines'
 import type { BoundingBox, DocumentPage } from '@app/pdf-core'
+import type { FieldSource } from '@app/invoice-core'
 import type { ExtractionContext } from './context'
-import type { AddressOccurrenceEvidence, ExtractedValue } from './contracts'
+import type {
+  AddressCountryEvidence,
+  AddressOccurrenceEvidence,
+  ExtractedValue,
+} from './contracts'
 
 type Role = 'seller' | 'buyer'
 type Occurrence = {
@@ -20,22 +26,14 @@ type Occurrence = {
   evidence: AddressOccurrenceEvidence
   role?: Role
   label?: string
-  countryCode?: string
+  countryEvidence?: AddressCountryEvidence
 }
 type Group = { occurrences: Array<Occurrence> }
 
-const countries = new Map([
-  ['deutschland', 'DE'],
-  ['germany', 'DE'],
-  ['frankreich', 'FR'],
-  ['france', 'FR'],
-  ['österreich', 'AT'],
-  ['austria', 'AT'],
-  ['schweiz', 'CH'],
-  ['switzerland', 'CH'],
-  ['united states', 'US'],
-  ['usa', 'US'],
-])
+const countryLabelPattern =
+  /^(country(?:\s+code)?|land|ländercode|pays|país|paese)\s*[:#]\s*(.*?)\s*$/iu
+const nonCountryLinePattern =
+  /^(?:invoice(?:\s+(?:number|no\.?|date|total|amount|recipient|issuer))?|rechnung(?:s(?:nummer|nr\.?|datum|summe|betrag|adresse|steller|empfänger))?|issue\s+date|delivery\s+date|date|datum|total|subtotal|grand\s+total|summe|gesamt(?:betrag|summe)?|fälligkeit|zahlungsziel|due(?:\s+date)?|payment(?:\s+terms|\s+due)?|customer(?:\s+(?:number|no\.?|id|reference))?|reference|referenz|order(?:\s+(?:number|no\.?))?|bestell(?:nummer|nr\.?)|steuernummer|tax(?:\s+(?:id|number|amount))?|vat(?:\s+id)?|ust(?:\s*id)?|iban|bic|bankverbindung|seite|page)\b/i
 
 function occurrence(
   page: DocumentPage,
@@ -43,7 +41,7 @@ function occurrence(
   value: Array<string>,
   role?: Role,
   label?: string,
-  countryCode?: string,
+  countryReading?: AddressCountryEvidence,
 ): Occurrence {
   return {
     value,
@@ -57,8 +55,72 @@ function occurrence(
     },
     ...(role ? { role } : {}),
     ...(label ? { label } : {}),
-    ...(countryCode ? { countryCode } : {}),
+    ...(countryReading ? { countryEvidence: countryReading } : {}),
   }
+}
+
+function countrySource(
+  page: DocumentPage,
+  lines: ReadonlyArray<AddressLine>,
+  label?: string,
+): FieldSource {
+  return {
+    page: page.number,
+    sourceText: lines.map((line) => line.text).join('\n'),
+    sourceItemIds: lines.flatMap((line) => line.items.map((item) => item.id)),
+    boundingBox: unionAddressBoxes(lines.map((line) => line.box)),
+    ...(label ? { label } : {}),
+    provenance: { source: 'pdf-text', pluginId: 'document-fields' },
+  }
+}
+
+function countryEvidence(
+  page: DocumentPage,
+  line: AddressLine,
+  splitValue?: AddressLine,
+): AddressCountryEvidence | undefined {
+  const label = countryLabelPattern.exec(line.text)
+  const inlineValue = label?.[2]?.trim() ?? ''
+  const rawValue = label
+    ? inlineValue || splitValue?.text.trim() || ''
+    : line.text.trim()
+  const source = countrySource(
+    page,
+    splitValue && !inlineValue ? [line, splitValue] : [line],
+    label?.[1],
+  )
+  if (!rawValue)
+    return label ? { kind: 'unrecognized', rawValue, source } : undefined
+  const code = label
+    ? resolveExplicitCountryCode(rawValue)
+    : resolveCountryCode(rawValue)
+  if (code) return { kind: 'recognized', rawValue, code, source }
+
+  // Unknown prose and ordinary field labels are not country evidence. Preserve
+  // only explicit country labels or short, plausible text in the country slot.
+  if (!label) {
+    if (headingPattern.test(line.text) || nonCountryLinePattern.test(line.text))
+      return undefined
+    if (!plausibleUnrecognizedCountryValue(rawValue)) return undefined
+  }
+  return { kind: 'unrecognized', rawValue, source }
+}
+
+function plausibleUnrecognizedCountryValue(value: string): boolean {
+  return (
+    /^[A-Z]{2}$/i.test(value) ||
+    (value.length <= 48 &&
+      value.split(/\s+/).length <= 3 &&
+      plausibleCountryName(value))
+  )
+}
+
+function plausibleCountryName(value: string): boolean {
+  return (
+    value.length >= 3 &&
+    !nonCountryLinePattern.test(value) &&
+    plausibleName(value)
+  )
 }
 
 function headingRole(text: string): Role | undefined {
@@ -99,7 +161,7 @@ function discover(page: DocumentPage): Array<Occurrence> {
       plausibleName(above.text) &&
       !(
         names.length > 0 &&
-        countries.has(above.text.trim().toLocaleLowerCase()) &&
+        resolveCountryCode(above.text) !== undefined &&
         followsPostalLine(lines, above)
       )
     ) {
@@ -137,12 +199,43 @@ function discover(page: DocumentPage): Array<Occurrence> {
     )
       continue
     const country = adjacentLine(lines, below, 'below')
-    const afterCountry = country && adjacentLine(lines, country, 'below')
-    const countryCode =
-      country && (!afterCountry || !streetPattern.test(afterCountry.text))
-        ? countries.get(country.text.trim().toLocaleLowerCase())
+    const countryLabel = country && countryLabelPattern.exec(country.text)
+    const splitValueCandidate =
+      country && countryLabel && !countryLabel[2]?.trim()
+        ? adjacentLine(lines, country, 'below')
         : undefined
-    if (country && countryCode) addressLinesFound.push(country)
+    const splitValueText = splitValueCandidate?.text.trim()
+    const splitValueFollowing = splitValueCandidate
+      ? adjacentLine(lines, splitValueCandidate, 'below')
+      : undefined
+    const splitValueIsKnown = Boolean(
+      splitValueText && resolveExplicitCountryCode(splitValueText),
+    )
+    const splitValueIsCountry = Boolean(
+      splitValueCandidate &&
+      !headingRole(splitValueCandidate.text) &&
+      !streetPattern.test(splitValueCandidate.text) &&
+      (!splitValueFollowing || !streetPattern.test(splitValueFollowing.text)) &&
+      (splitValueIsKnown ||
+        (splitValueText &&
+          plausibleUnrecognizedCountryValue(splitValueText) &&
+          !nonCountryLinePattern.test(splitValueText))),
+    )
+    const splitValue = splitValueIsCountry ? splitValueCandidate : undefined
+    const countryFollowing = country && adjacentLine(lines, country, 'below')
+    const countryReading =
+      country &&
+      !streetPattern.test(country.text) &&
+      (countryLabel ||
+        !countryFollowing ||
+        !streetPattern.test(countryFollowing.text)) &&
+      !headingRole(country.text)
+        ? countryEvidence(page, country, splitValue)
+        : undefined
+    if (countryReading?.kind === 'recognized') {
+      addressLinesFound.push(country!)
+      if (splitValue) addressLinesFound.push(splitValue)
+    }
     const value = [
       names.map((line) => line.text).join(' '),
       street.text,
@@ -156,7 +249,7 @@ function discover(page: DocumentPage): Array<Occurrence> {
         value,
         label ? headingRole(label.text) : undefined,
         label?.text,
-        countryCode,
+        countryReading,
       ),
     )
   }
@@ -211,7 +304,16 @@ function sameAddress(a: Occurrence, b: Occurrence): boolean {
 }
 
 function sameValue(a: Occurrence, b: Occurrence): boolean {
-  return sameAddress(a, b) && a.countryCode === b.countryCode
+  const countryKey = (country: AddressCountryEvidence | undefined) =>
+    country?.kind === 'recognized'
+      ? `recognized:${country.code}`
+      : country?.kind === 'unrecognized'
+        ? `unrecognized:${country.rawValue.normalize('NFKC').toLowerCase().trim()}`
+        : undefined
+  return (
+    sameAddress(a, b) &&
+    countryKey(a.countryEvidence) === countryKey(b.countryEvidence)
+  )
 }
 
 function similarPosition(a: BoundingBox, b: BoundingBox): boolean {
@@ -270,8 +372,11 @@ function candidate(group: Group): ExtractedValue<Array<string>> {
     boundingBox: representative.evidence.boundingBox,
     addressOccurrences: group.occurrences.map((item) => item.evidence),
     ...(representative.label ? { label: representative.label } : {}),
-    ...(representative.countryCode
-      ? { addressCountryCode: representative.countryCode }
+    ...(representative.countryEvidence?.kind === 'recognized'
+      ? { addressCountryCode: representative.countryEvidence.code }
+      : {}),
+    ...(representative.countryEvidence
+      ? { addressCountryEvidence: representative.countryEvidence }
       : {}),
   }
 }

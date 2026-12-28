@@ -27,9 +27,15 @@ describe('ZUGFeRD adapter', () => {
   const verifiedInvoice = reviewedSyntheticPayload(mockInvoice, 35700)
 
   it('rejects different PDF bytes at the direct generation boundary', async () => {
-    const pdf = new Uint8Array(await readFile(new URL('../../../test-data/sample-invoice.pdf', import.meta.url)))
+    const pdf = new Uint8Array(
+      await readFile(
+        new URL('../../../test-data/sample-invoice.pdf', import.meta.url),
+      ),
+    )
     pdf[pdf.length - 1] = (pdf[pdf.length - 1]! + 1) % 256
-    await expect(generateZugferdPdf(pdf, verifiedInvoice)).rejects.toThrow(/Quelldatei/)
+    await expect(generateZugferdPdf(pdf, verifiedInvoice)).rejects.toThrow(
+      /Quelldatei/,
+    )
   })
 
   it('retains reviewed text and due date in the embedded XML without applying a discount', async () => {
@@ -61,6 +67,43 @@ describe('ZUGFeRD adapter', () => {
     expect(xml).toContain('<ram:Description>30 Tage netto</ram:Description>')
     expect(xml).not.toContain('<ram:DueDateDateTime>')
     expect((await validateZugferdXml(xml)).valid).toBe(true)
+  }, 30_000)
+
+  it('keeps canonical minor-unit amounts and XML decimal points on export', async () => {
+    const invoice = reviewedSyntheticPayload(
+      {
+        ...mockInvoice,
+        lines: [
+          {
+            ...mockInvoice.lines[0]!,
+            quantity: 1,
+            unitPriceMinor: 21008,
+            netAmountMinor: 21008,
+          },
+        ],
+        vatBreakdown: [
+          {
+            ...mockInvoice.vatBreakdown[0]!,
+            taxableAmountMinor: 21008,
+            taxAmountMinor: 3992,
+          },
+        ],
+        netTotalMinor: 21008,
+        taxTotalMinor: 3992,
+        grossTotalMinor: 25000,
+      },
+      25000,
+    )
+
+    const xml = await createZugferdXml(invoice)
+
+    expect(xml).toMatch(
+      /<ram:ChargeAmount(?: [^>]*)?>210\.08<\/ram:ChargeAmount>/,
+    )
+    expect(xml).toMatch(
+      /<ram:GrandTotalAmount(?: [^>]*)?>250\.00<\/ram:GrandTotalAmount>/,
+    )
+    expect(xml).not.toContain('210,08')
   }, 30_000)
 
   it('does not fabricate payment terms and refuses positive payable without either term', async () => {
@@ -242,9 +285,14 @@ describe('ZUGFeRD adapter', () => {
     )
   })
 
-  it.each([1, 100])(
-    'emits and validates a reviewed price basis of %s',
-    async (basis) => {
+  it.each([
+    { basis: 1, unitCode: 'C62' },
+    { basis: 100, unitCode: 'HUR' },
+    { basis: 100, unitCode: 'KGM' },
+    { basis: 100, unitCode: 'KWH' },
+  ])(
+    'emits and validates a reviewed price basis of $basis in $unitCode units',
+    async ({ basis, unitCode }) => {
       const net = basis === 100 ? 3 : 300
       const invoice = reviewedSyntheticPayload(
         {
@@ -252,7 +300,7 @@ describe('ZUGFeRD adapter', () => {
           lines: [
             {
               ...mockInvoice.lines[0],
-              unitCode: 'C62',
+              unitCode,
               quantity: 3,
               unitPriceMinor: 100,
               priceBasisQuantity: basis,
@@ -277,9 +325,12 @@ describe('ZUGFeRD adapter', () => {
         true,
       )
       const xml = await createZugferdXml(invoice)
+      expect(xml).toContain(
+        `<ram:BilledQuantity unitCode="${unitCode}">3</ram:BilledQuantity>`,
+      )
       expect(xml).toMatch(
         new RegExp(
-          `<ram:BasisQuantity unitCode="C62">${basis}</ram:BasisQuantity>`,
+          `<ram:BasisQuantity unitCode="${unitCode}">${basis}</ram:BasisQuantity>`,
         ),
       )
       expect(xml).toMatch(

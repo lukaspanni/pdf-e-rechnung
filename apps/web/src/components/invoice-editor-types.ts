@@ -1,4 +1,22 @@
 import type { DraftField, InvoiceDraft } from '@app/invoice-core'
+import type { BulkConfirmNonLineSection } from './invoice-editor-bulk-confirm'
+
+type BulkConfirmationControlFields = {
+  eligibleCount: number
+  onConfirm: () => void
+}
+
+export type BulkConfirmationControl = BulkConfirmationControlFields &
+  (
+    | { section: 'lines'; lineIndex: number }
+    | { section: 'lines'; lineIndex?: never; eligibleCount: 0 }
+    | { section: BulkConfirmNonLineSection }
+  )
+
+export type GetBulkConfirmationControl = {
+  (section: 'lines', lineIndex: number): BulkConfirmationControl
+  (section: BulkConfirmNonLineSection): BulkConfirmationControl
+}
 
 export type ApplyInvoiceUpdate = (
   change: (current: InvoiceDraft) => InvoiceDraft,

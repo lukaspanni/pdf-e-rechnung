@@ -6,11 +6,17 @@ import {
   editDraftField,
   retainedVatCopyConflict,
 } from '@app/invoice-core'
-import { Field, Section, fieldId } from './invoice-editor-field'
+import {
+  BulkConfirmButton,
+  Field,
+  Section,
+  fieldId,
+} from './invoice-editor-field'
 import type { InvoiceDraft } from '@app/invoice-core'
 import type {
   ApplyInvoiceUpdate,
   BindInvoiceField,
+  GetBulkConfirmationControl,
   UpdateInvoiceField,
 } from './invoice-editor-types'
 import { Button } from '@/components/ui/button'
@@ -21,12 +27,14 @@ export function InvoiceTotals({
   update,
   applyUpdate,
   chooseAlternative,
+  getBulkConfirmationControl,
 }: {
   draft: InvoiceDraft
   bind: BindInvoiceField
   update: UpdateInvoiceField
   applyUpdate: ApplyInvoiceUpdate
   chooseAlternative: (path: string, index: number) => void
+  getBulkConfirmationControl: GetBulkConfirmationControl
 }) {
   const addVat = () =>
     applyUpdate((current) => ({
@@ -49,16 +57,22 @@ export function InvoiceTotals({
       <section className="border-b border-stone-200 px-4 py-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold">Umsatzsteueraufschlüsselung</h2>
-          <Button
-            id="invoice-vat-add"
-            name="invoice-vat-add"
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={addVat}
-          >
-            <Plus /> Umsatzsteuer hinzufügen
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <BulkConfirmButton
+              title="Umsatzsteueraufschlüsselung"
+              {...getBulkConfirmationControl('vatBreakdown')}
+            />
+            <Button
+              id="invoice-vat-add"
+              name="invoice-vat-add"
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={addVat}
+            >
+              <Plus /> Umsatzsteuer hinzufügen
+            </Button>
+          </div>
         </div>
         {hasZeroVat && (
           <div className="mb-3 grid gap-2 text-xs text-stone-700">
@@ -335,7 +349,11 @@ export function InvoiceTotals({
           </div>
         ))}
       </section>
-      <Section title="Summen" columns={1}>
+      <Section
+        title="Summen"
+        columns={1}
+        bulkConfirm={getBulkConfirmationControl('totals')}
+      >
         <Field
           label="Nettosumme"
           {...bind('netTotalMinor', draft.netTotalMinor)}

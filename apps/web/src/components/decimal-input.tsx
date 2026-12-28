@@ -17,13 +17,15 @@ export function DecimalInput({
   ...props
 }: Props) {
   const [editingValue, setEditingValue] = useState<string | null>(null)
+  const displayValue =
+    type === 'number' ? String(value) : String(value).replace('.', ',')
 
   return (
     <Input
       {...props}
       type={type}
       inputMode={inputMode}
-      value={editingValue ?? String(value)}
+      value={editingValue ?? displayValue}
       onFocus={(event) => {
         onFocus?.(event)
       }}

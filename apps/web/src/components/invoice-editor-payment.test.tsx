@@ -32,6 +32,44 @@ function ProfileEditor({ initial }: { initial: InvoiceDraft }) {
 }
 
 describe('payment review', () => {
+  it('stacks payment deadlines and aligns their controls with review fields', () => {
+    const initial = createInvoiceDraft()
+    initial.payment.terms = {
+      value: 'innerhalb 10 Tagen 2 % Skonto, ansonsten 30 Tage netto',
+      status: 'user-confirmed',
+    }
+    function Editor() {
+      const [draft, setDraft] = useState(() =>
+        refreshPaymentConditions(initial),
+      )
+      return <InvoiceEditor draft={draft} onChange={setDraft} />
+    }
+    render(<Editor />)
+
+    const discountDays = screen.getByLabelText('Skontofrist Kalendertage')
+    const netDays = screen.getByLabelText('Nettofälligkeit Kalendertage')
+    const deadlineGroup = discountDays.closest('div.grid.gap-1')
+    const deadlineLayout = deadlineGroup?.parentElement
+
+    expect(deadlineLayout).toHaveClass('grid', 'gap-3', 'sm:col-span-2')
+    expect(deadlineLayout).toContainElement(netDays)
+    expect(netDays.closest('div.grid.gap-1')?.parentElement).toBe(
+      deadlineLayout,
+    )
+
+    expect(screen.getByLabelText('Rechnungsnummer')).toHaveClass(
+      'w-full',
+      'min-w-0',
+    )
+    expect(screen.getByLabelText('Beginn der Skontofrist')).toHaveClass(
+      'w-full',
+      'min-w-0',
+    )
+    expect(
+      screen.getByLabelText('Beginn der Skontofrist').parentElement,
+    ).toHaveClass('grid', 'min-w-0')
+  })
+
   it.each(['formatted', 'legacy', 'previously released'] as const)(
     'blocks manual approval for an unchanged %s profile BIC and a different IBAN',
     (variant) => {
@@ -91,10 +129,10 @@ describe('payment review', () => {
       return <InvoiceEditor draft={draft} onChange={setDraft} />
     }
     render(<Editor />)
-    expect(screen.getByLabelText('Skontobetrag')).toHaveValue('2.38')
-    expect(screen.getByLabelText('Zahlbetrag mit Skonto')).toHaveValue('116.62')
+    expect(screen.getByLabelText('Skontobetrag')).toHaveValue('2,38')
+    expect(screen.getByLabelText('Zahlbetrag mit Skonto')).toHaveValue('116,62')
     expect(screen.getByLabelText('Zahlbetrag ohne Skonto')).toHaveValue(
-      '119.00',
+      '119,00',
     )
     fireEvent.change(screen.getByLabelText('Skontobetrag'), {
       target: { value: '3.00' },
@@ -108,7 +146,8 @@ describe('payment review', () => {
           'innerhalb 10 Tagen 2 % Skonto Skontobetrag: 3,00 EUR Zahlbetrag mit Skonto: 116,62 EUR\n30 Tage netto Zahlbetrag ohne Skonto: 119,00 EUR',
       },
     })
-    expect(screen.getByLabelText('Skontobetrag')).toHaveValue('3.00')
+    fireEvent.blur(screen.getByLabelText('Skontobetrag'))
+    expect(screen.getByLabelText('Skontobetrag')).toHaveValue('3,00')
     expect(
       screen.queryAllByText('Betrag widerspricht dem Zahlungstext'),
     ).toHaveLength(0)

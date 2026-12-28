@@ -4,6 +4,11 @@ import { describe, expect, it } from 'vitest'
 import { applySellerProfile, createInvoiceDraft } from '@app/invoice-core'
 import { InvoiceEditor } from './invoice-editor'
 import type { InvoiceDraft } from '@app/invoice-core'
+import {
+  applyInvoiceDefaults,
+  reconcileInvoiceDefaults,
+} from '@/lib/invoice-defaults'
+import { buildReviewQueue } from '@/lib/review'
 
 const profile = {
   name: 'Fiktiv GmbH',
@@ -27,6 +32,116 @@ function Editor({ initial }: { initial: InvoiceDraft }) {
 }
 
 describe('seller profile suggestions', () => {
+  it('warns that country extraction may be incomplete and requires checking', () => {
+    render(<Editor initial={createInvoiceDraft()} />)
+    expect(
+      screen.getAllByText('Land bitte mit dem Beleg abgleichen.'),
+    ).toHaveLength(2)
+  })
+
+  it('requires individual confirmation for default countries and keeps review available', () => {
+    let updated: InvoiceDraft | undefined
+    function EditorWithCountryDefaults() {
+      const [draft, setDraft] = useState(() =>
+        applyInvoiceDefaults(
+          createInvoiceDraft(),
+          { invoiceNumberPatterns: [] },
+          '2026-01-01',
+        ),
+      )
+      return (
+        <InvoiceEditor
+          draft={draft}
+          onChange={(next) => {
+            updated = next
+            setDraft(next)
+          }}
+        />
+      )
+    }
+
+    const { container } = render(<EditorWithCountryDefaults />)
+    const sellerConfirm = container.querySelector<HTMLButtonElement>(
+      '#invoice-seller-countryCode-confirm',
+    )
+    const buyerConfirm = container.querySelector<HTMLButtonElement>(
+      '#invoice-buyer-countryCode-confirm',
+    )
+    expect(sellerConfirm).toBeInTheDocument()
+    expect(buyerConfirm).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', {
+        name: /Prüfbare Felder in (Rechnungssteller|Rechnungsempfänger) bestätigen/,
+      }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getAllByText('Land bitte mit dem Beleg abgleichen.'),
+    ).toHaveLength(2)
+
+    fireEvent.click(sellerConfirm!)
+
+    expect(updated?.seller.countryCode.status).toBe('user-confirmed')
+    expect(updated?.buyer.countryCode.status).toBe('profile-suggested')
+    expect(
+      container.querySelector('#invoice-buyer-countryCode-confirm'),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps an alternative selected in the editor resolved on an identical retry', () => {
+    const frenchSource = {
+      page: 2,
+      sourceText: 'France',
+      sourceItemIds: ['country-fr'],
+    }
+    const extracted = createInvoiceDraft()
+    extracted.documentIdentity = 'country-document'
+    extracted.seller.countryCode = {
+      status: 'missing',
+      alternatives: [{ value: 'FR', source: frenchSource }],
+    }
+    let updated = extracted
+    function AlternativeEditor() {
+      const [draft, setDraft] = useState(extracted)
+      return (
+        <InvoiceEditor
+          draft={draft}
+          onChange={(next) => {
+            updated = next
+            setDraft(next)
+          }}
+        />
+      )
+    }
+
+    const { container } = render(<AlternativeEditor />)
+    const countryAlternatives = container.querySelector<HTMLSelectElement>(
+      '#invoice-seller-countryCode-alternatives',
+    )
+    expect(countryAlternatives).toBeInTheDocument()
+    fireEvent.change(countryAlternatives!, { target: { value: '0' } })
+    expect(updated.seller.countryCode).toMatchObject({
+      value: 'FR',
+      status: 'user-edited',
+      source: frenchSource,
+    })
+
+    const retry = reconcileInvoiceDefaults(
+      structuredClone(extracted),
+      updated,
+      { invoiceNumberPatterns: [] },
+      '2026-01-02',
+    )
+
+    expect(retry.seller.countryCode).toMatchObject({
+      value: 'FR',
+      status: 'user-edited',
+    })
+    expect(retry.seller.countryCode.competingEvidence).toBeUndefined()
+    expect(buildReviewQueue(retry)).not.toContainEqual(
+      expect.objectContaining({ path: 'seller.countryCode' }),
+    )
+  })
+
   it('prefills and labels suggestions alongside matching PDF seller evidence', () => {
     const draft = createInvoiceDraft()
     draft.seller.name = {
@@ -39,7 +154,7 @@ describe('seller profile suggestions', () => {
       profile.street,
     )
     expect(screen.getByLabelText('IBAN')).toHaveValue(profile.iban)
-    expect(screen.getAllByText('Aus Einstellungen – prüfen')).toHaveLength(3)
+    expect(screen.getAllByText('Einstellungen · prüfen')).toHaveLength(3)
     expect(
       screen.queryByRole('button', { name: /dem Profil zuordnen/ }),
     ).not.toBeInTheDocument()
@@ -53,9 +168,7 @@ describe('seller profile suggestions', () => {
       expect(button).toBeInTheDocument()
       fireEvent.click(button!)
     }
-    expect(
-      screen.queryByText('Aus Einstellungen – prüfen'),
-    ).not.toBeInTheDocument()
+    expect(screen.queryByText('Einstellungen · prüfen')).not.toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: /manuell übernehmen/ }),
     ).not.toBeInTheDocument()
@@ -77,7 +190,7 @@ describe('seller profile suggestions', () => {
     expect(
       screen.getByText('Name: Andere GmbH (Einstellungen: Fiktiv GmbH)'),
     ).toBeInTheDocument()
-    expect(screen.getAllByText('Aus Einstellungen – prüfen')).toHaveLength(3)
+    expect(screen.getAllByText('Einstellungen · prüfen')).toHaveLength(3)
   })
 
   it('explains an unchanged profile BIC paired with a different IBAN', () => {

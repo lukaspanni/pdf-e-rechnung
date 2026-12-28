@@ -67,8 +67,118 @@ describe('invoice field confirmation accessibility', () => {
       name: 'Aktuellen Wert trotz PDF bestätigen: Rechnungsnummer',
     })
     expect(button).toHaveTextContent(/^Aktuellen Wert trotz PDF bestätigen$/)
+    expect(screen.getByText('Neue PDF-Angabe: INV-2')).toBeInTheDocument()
     fireEvent.click(button)
     expect(onConfirm).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['profile-suggested', 'Einstellungen · prüfen'],
+    ['user-edited', 'Einstellungen · bearbeitet'],
+    ['user-confirmed', 'Einstellungen · bestätigt'],
+  ] as const)(
+    'keeps the settings status concise and exposes full provenance on keyboard focus (%s)',
+    async (status, visibleStatus) => {
+      render(
+        <Field
+          path="seller.name"
+          label="Name"
+          field={{
+            value: 'Fiktiv GmbH',
+            status,
+            origin: 'settings-default',
+          }}
+          onChange={vi.fn()}
+          onConfirm={vi.fn()}
+          onSelect={vi.fn()}
+          selected={false}
+          invalid={false}
+        />,
+      )
+
+      expect(screen.getByText(visibleStatus)).toBeInTheDocument()
+      const details = screen.getByRole('button', {
+        name: /Details zu Name: Ursprünglicher Vorschlag: Standardwert aus Einstellungen; nicht aus PDF übernommen/,
+      })
+      expect(details).not.toHaveAttribute('title')
+      fireEvent.focus(details)
+      expect(
+        await screen.findByText(
+          /Ursprünglicher Vorschlag: Standardwert aus Einstellungen; nicht aus PDF übernommen\./,
+        ),
+      ).toBeInTheDocument()
+      if (status === 'profile-suggested') {
+        expect(
+          screen.getByRole('button', {
+            name: 'Bestätigen: Name (Rechnungssteller)',
+          }),
+        ).toBeInTheDocument()
+      } else {
+        expect(
+          screen.queryByRole('button', { name: /Bestätigen: Name/ }),
+        ).not.toBeInTheDocument()
+      }
+    },
+  )
+
+  it('keeps local-date provenance short and available through the Radix tooltip', async () => {
+    render(
+      <Field
+        path="issueDate"
+        label="Rechnungsdatum"
+        field={{
+          value: '2026-08-14',
+          status: 'profile-suggested',
+          origin: 'settings-default',
+        }}
+        onChange={vi.fn()}
+        onConfirm={vi.fn()}
+        onSelect={vi.fn()}
+        selected={false}
+        invalid={false}
+      />,
+    )
+
+    expect(screen.getByText('Lokales Datum · prüfen')).toBeInTheDocument()
+    const details = screen.getByRole('button', {
+      name: /Details zu Rechnungsdatum: Ursprünglicher Vorschlag: lokales Datum bei Erkennung; nicht aus PDF übernommen/,
+    })
+    fireEvent.focus(details)
+    expect(
+      await screen.findByText(
+        /Ursprünglicher Vorschlag: lokales Datum bei Erkennung; nicht aus PDF übernommen\./,
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('explains profile provenance without expanding the visible status', async () => {
+    render(
+      <Field
+        path="seller.name"
+        label="Name"
+        field={{
+          value: 'Fiktiv GmbH',
+          status: 'profile-suggested',
+          origin: 'settings-profile',
+        }}
+        onChange={vi.fn()}
+        onConfirm={vi.fn()}
+        onSelect={vi.fn()}
+        selected={false}
+        invalid={false}
+      />,
+    )
+
+    expect(screen.getByText('Einstellungen · prüfen')).toBeInTheDocument()
+    const details = screen.getByRole('button', {
+      name: /Details zu Name: Vorschlag aus Einstellungen zum Rechnungsstellerprofil; nicht aus PDF übernommen/,
+    })
+    fireEvent.focus(details)
+    expect(
+      await screen.findByText(
+        /Vorschlag aus Einstellungen zum Rechnungsstellerprofil; nicht aus PDF übernommen\./,
+      ),
+    ).toBeInTheDocument()
   })
 
   it.each([

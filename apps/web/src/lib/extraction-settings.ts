@@ -2,6 +2,7 @@ import type { SellerProfile } from '@app/invoice-core'
 
 export type ExtractionSettings = {
   invoiceNumberPatterns: Array<string>
+  skipPdfaValidation?: boolean
   sellerProfile?: SellerProfile
   lineDefaults?: LineDefaults
 }
@@ -18,9 +19,11 @@ export const defaultLineDefaults: LineDefaults = {
 
 export const defaultExtractionSettings: ExtractionSettings = {
   invoiceNumberPatterns: [],
+  skipPdfaValidation: true,
 }
 const v1Key = 'pdf-e-rechnung.settings.v1'
 const v2Key = 'pdf-e-rechnung.settings.v2'
+const v3Key = 'pdf-e-rechnung.settings.v3'
 const profileKeys = [
   'name',
   'street',
@@ -52,7 +55,10 @@ export function validateSellerProfile(
   const value = normalizeSellerProfile(profile)
   return {
     ...(value.countryCode && !/^[A-Z]{2}$/.test(value.countryCode)
-      ? { countryCode: 'Bitte einen zweistelligen Ländercode eingeben.' }
+      ? {
+          countryCode:
+            'Bitte den zweistelligen ISO-Ländercode eingeben (z. B. DE statt Deutschland).',
+        }
       : {}),
     ...(value.iban && !/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(value.iban)
       ? { iban: 'Ungültiges IBAN-Format.' }
@@ -63,12 +69,15 @@ export function validateSellerProfile(
   }
 }
 
-function parseV2(text: string): ExtractionSettings | undefined {
+function parseVersionedSettings(
+  text: string,
+  version: 2 | 3,
+): ExtractionSettings | undefined {
   try {
     const value: unknown = JSON.parse(text)
     if (
       !isRecord(value) ||
-      value['version'] !== 2 ||
+      value['version'] !== version ||
       Object.keys(value).some(
         (key) =>
           ![
@@ -76,10 +85,17 @@ function parseV2(text: string): ExtractionSettings | undefined {
             'invoiceNumberPatterns',
             'sellerProfile',
             'lineDefaults',
+            ...(version === 3 ? ['skipPdfaValidation'] : []),
           ].includes(key),
       )
     )
       return undefined
+    let skipPdfaValidation = true
+    if (version === 3) {
+      const storedSkipPdfaValidation = value['skipPdfaValidation']
+      if (typeof storedSkipPdfaValidation !== 'boolean') return undefined
+      skipPdfaValidation = storedSkipPdfaValidation
+    }
     if (
       !Array.isArray(value['invoiceNumberPatterns']) ||
       !value['invoiceNumberPatterns'].every(
@@ -133,6 +149,7 @@ function parseV2(text: string): ExtractionSettings | undefined {
     }
     return {
       invoiceNumberPatterns: value['invoiceNumberPatterns'],
+      skipPdfaValidation,
       sellerProfile: normalized,
       ...(lineDefaults ? { lineDefaults } : {}),
     }
@@ -141,27 +158,44 @@ function parseV2(text: string): ExtractionSettings | undefined {
   }
 }
 
+function parseV2(text: string): ExtractionSettings | undefined {
+  return parseVersionedSettings(text, 2)
+}
+
+function parseV3(text: string): ExtractionSettings | undefined {
+  return parseVersionedSettings(text, 3)
+}
+
 function parseV1(text: string | null): SettingsLoad {
   if (text === null)
-    return { settings: { invoiceNumberPatterns: [] }, problem: null }
+    return {
+      settings: { invoiceNumberPatterns: [], skipPdfaValidation: true },
+      problem: null,
+    }
   const problem =
     'Alte Einstellungen sind teilweise ungültig; verwendbare Muster wurden übernommen.'
   try {
     const value: unknown = JSON.parse(text)
     if (!isRecord(value) || !Array.isArray(value['invoiceNumberPatterns']))
-      return { settings: { invoiceNumberPatterns: [] }, problem }
+      return {
+        settings: { invoiceNumberPatterns: [], skipPdfaValidation: true },
+        problem,
+      }
     const patterns = value['invoiceNumberPatterns'].filter(
       (item: unknown): item is string => typeof item === 'string',
     )
     return {
-      settings: { invoiceNumberPatterns: patterns },
+      settings: { invoiceNumberPatterns: patterns, skipPdfaValidation: true },
       problem:
         patterns.length === value['invoiceNumberPatterns'].length
           ? null
           : problem,
     }
   } catch {
-    return { settings: { invoiceNumberPatterns: [] }, problem }
+    return {
+      settings: { invoiceNumberPatterns: [], skipPdfaValidation: true },
+      problem,
+    }
   }
 }
 
@@ -188,6 +222,18 @@ export function loadExtractionSettingsState(
         settings: { ...defaultExtractionSettings },
         problem: storageError,
       }
+    const v3 = target.getItem(v3Key)
+    if (v3 !== null) {
+      const settings = parseV3(v3)
+      if (settings) return { settings, problem: null }
+      const legacyV2 = target.getItem(v2Key)
+      return {
+        settings:
+          (legacyV2 === null ? undefined : parseV2(legacyV2)) ??
+          parseV1(target.getItem(v1Key)).settings,
+        problem: incompatibleError,
+      }
+    }
     const v2 = target.getItem(v2Key)
     if (v2 !== null) {
       const settings = parseV2(v2)
@@ -219,17 +265,21 @@ export function saveExtractionSettings(
       storage ??
       (typeof localStorage === 'undefined' ? undefined : localStorage)
     if (!target) return storageError
-    const existing = target.getItem(v2Key)
-    if (existing !== null && !parseV2(existing)) return incompatibleError
+    const existingV3 = target.getItem(v3Key)
+    if (existingV3 !== null && !parseV3(existingV3)) return incompatibleError
+    const existingV2 = target.getItem(v2Key)
+    if (existingV3 === null && existingV2 !== null && !parseV2(existingV2))
+      return incompatibleError
     const payload = JSON.stringify({
-      version: 2,
+      version: 3,
       invoiceNumberPatterns: settings.invoiceNumberPatterns,
       sellerProfile: normalizeSellerProfile(settings.sellerProfile ?? {}),
+      skipPdfaValidation: settings.skipPdfaValidation ?? true,
       ...(settings.lineDefaults ? { lineDefaults: settings.lineDefaults } : {}),
     })
-    if (!parseV2(payload))
+    if (!parseV3(payload))
       return 'Einstellungen sind ungültig und wurden nicht gespeichert.'
-    target.setItem(v2Key, payload)
+    target.setItem(v3Key, payload)
     return null
   } catch {
     return storageError

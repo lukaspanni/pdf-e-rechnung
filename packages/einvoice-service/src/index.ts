@@ -26,6 +26,20 @@ export type PdfaValidationResult =
 
 export type PdfaValidator = (pdf: Uint8Array) => Promise<PdfaValidationResult>
 
+function normalizePdfaResult(value: unknown): PdfaValidationResult {
+  if (!value || typeof value !== 'object' || !('kind' in value))
+    return { kind: 'unavailable' }
+  if (value.kind === 'compliant') return { kind: 'compliant' }
+  if (
+    value.kind === 'noncompliant' &&
+    'clauses' in value &&
+    Array.isArray(value.clauses) &&
+    value.clauses.every((clause: unknown) => typeof clause === 'string')
+  )
+    return { kind: 'noncompliant', clauses: value.clauses }
+  return { kind: 'unavailable' }
+}
+
 export class EInvoiceServiceError extends Error {
   constructor(
     readonly code: EInvoiceErrorCode,
@@ -88,7 +102,14 @@ export async function generateEInvoice(
         'Generated invoice values did not survive the PDF round trip.',
       )
     }
-    const pdfa = validatePdfa ? await validatePdfa(pdf) : undefined
+    let pdfa: PdfaValidationResult | undefined
+    if (validatePdfa && !parsed.data.skipPdfaValidation) {
+      try {
+        pdfa = normalizePdfaResult(await validatePdfa(pdf))
+      } catch {
+        pdfa = { kind: 'unavailable' }
+      }
+    }
     if (pdfa?.kind === 'unavailable') {
       throw new EInvoiceServiceError(
         'PDFA_VALIDATION_UNAVAILABLE',
@@ -104,8 +125,21 @@ export async function generateEInvoice(
     }
     logger.info('Generated EN 16931 e-invoice', {
       durationMs: now().getTime() - startedAt.getTime(),
+      pdfaValidation: !validatePdfa
+        ? 'disabled'
+        : parsed.data.skipPdfaValidation
+          ? 'skipped-by-request'
+          : 'passed',
     })
-    return { pdf, profile: 'EN16931' }
+    return {
+      pdf,
+      profile: 'EN16931',
+      pdfaValidation: !validatePdfa
+        ? 'disabled'
+        : parsed.data.skipPdfaValidation
+          ? 'skipped'
+          : 'passed',
+    }
   } catch (error) {
     if (error instanceof EInvoiceServiceError) throw error
     if (error instanceof ZugferdValidationError) {

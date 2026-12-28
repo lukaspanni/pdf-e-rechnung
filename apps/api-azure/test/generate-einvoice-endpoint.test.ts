@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { parseGenerateEInvoiceRequest } from '@app/api-contract'
 import {
   confirmPaymentReview,
@@ -115,6 +115,66 @@ async function expectInvalidConditions(
 }
 
 describe('generate e-invoice endpoint', () => {
+  it('requires an exact opt-in and reports skipped, passed and unavailable separately', async () => {
+    const pdf = await readFile(
+      new URL('../../../test-data/sample-invoice.pdf', import.meta.url),
+    )
+    const form = formWithPdf(new Blob([Uint8Array.from(pdf).buffer]))
+    const validator = vi.fn(() =>
+      Promise.resolve({ kind: 'unavailable' as const }),
+    )
+    let result = await handleGenerateEInvoiceForm(
+      form,
+      logger,
+      undefined,
+      validator,
+    )
+    expect(result.status).toBe(503)
+    result = await handleGenerateEInvoiceForm(form, logger, undefined, () =>
+      Promise.resolve({ kind: 'noncompliant', clauses: ['6.2.11.4.1'] }),
+    )
+    expect(result.status).toBe(422)
+    expect(
+      typeof result.body === 'string' && JSON.parse(result.body),
+    ).toMatchObject({
+      error: { code: 'VALIDATION_FAILED', details: ['PDF/A-3b: 6.2.11.4.1'] },
+    })
+    form.set('skipPdfaValidation', 'true')
+    result = await handleGenerateEInvoiceForm(
+      form,
+      logger,
+      undefined,
+      validator,
+    )
+    expect(result.status).toBe(200)
+    expect(result.headers['x-pdfa-validation']).toBe('skipped')
+    expect(result.headers['content-disposition']).toContain('unchecked')
+    if (typeof result.body === 'string') throw new Error('Expected PDF')
+    expect(
+      (await validateZugferdXml(await extractZugferdXml(result.body))).valid,
+    ).toBe(true)
+    expect(validator).toHaveBeenCalledTimes(1)
+    form.set('skipPdfaValidation', 'false')
+    result = await handleGenerateEInvoiceForm(form, logger, undefined, pdfaPass)
+    expect(result.headers['x-pdfa-validation']).toBe('passed')
+    result = await handleGenerateEInvoiceForm(form, logger, undefined, null)
+    expect(result.status).toBe(200)
+    expect(result.headers['x-pdfa-validation']).toBe('disabled')
+    expect(result.headers['content-disposition']).toContain('unchecked')
+    for (const invalid of ['TRUE', '1', '', 'null']) {
+      form.set('skipPdfaValidation', invalid)
+      expect(
+        (await handleGenerateEInvoiceForm(form, logger, undefined, validator))
+          .status,
+      ).toBe(400)
+    }
+    form.set('skipPdfaValidation', 'true')
+    form.append('skipPdfaValidation', 'false')
+    expect(
+      (await handleGenerateEInvoiceForm(form, logger, undefined, validator))
+        .status,
+    ).toBe(400)
+  }, 30_000)
   it('accepts a UI-reviewed invoice through the actual multipart client and endpoint', async () => {
     const pdf = new Uint8Array(
       await readFile(
@@ -155,7 +215,8 @@ describe('generate e-invoice endpoint', () => {
     })
     const output = await generator.generate(pdf, invoice)
     expect(status).toBe(200)
-    expect(await extractZugferdXml(output)).toContain('357.00')
+    expect(output.pdfaValidation).toBe('passed')
+    expect(await extractZugferdXml(output.pdf)).toContain('357.00')
   }, 30_000)
 
   it('accepts reviewed payment conditions and retains BT-20 and BT-9 in the returned PDF', async () => {

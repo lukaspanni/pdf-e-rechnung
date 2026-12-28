@@ -1,8 +1,16 @@
+import { z } from 'zod'
 import { handleGenerateEInvoiceForm } from './http/generate-einvoice-endpoint'
 import { maxUploadBytes, uploadTooLargeResponse } from './http/upload-limit'
 import type { Logger } from '@app/einvoice-service'
 
 const maxInvoiceBytes = 2 * 1024 * 1024
+const desktopExportSchema = z
+  .object({
+    invoice: z.unknown(),
+    skipPdfaValidation: z.boolean(),
+    responseWithPdfaStatus: z.boolean().optional(),
+  })
+  .strict()
 const logger: Logger = {
   info() {},
   error() {
@@ -38,7 +46,25 @@ export async function serveDesktopIpc(): Promise<void> {
       throw new Error('Invalid request')
     }
     const form = new FormData()
-    form.set('invoice', input.subarray(8, 8 + invoiceLength).toString('utf8'))
+    const invoiceJson = input.subarray(8, 8 + invoiceLength).toString('utf8')
+    const payload: unknown = JSON.parse(invoiceJson)
+    let responseWithPdfaStatus = false
+    if (payload && typeof payload === 'object' && 'desktopExport' in payload) {
+      const envelope = z
+        .object({ desktopExport: desktopExportSchema })
+        .strict()
+        .parse(payload)
+      form.set('invoice', JSON.stringify(envelope.desktopExport.invoice))
+      responseWithPdfaStatus =
+        envelope.desktopExport.responseWithPdfaStatus === true
+      form.set(
+        'skipPdfaValidation',
+        String(envelope.desktopExport.skipPdfaValidation),
+      )
+    } else {
+      // Older desktop clients send the invoice directly; never infer a skip.
+      form.set('invoice', invoiceJson)
+    }
     form.set(
       'pdf',
       new Blob([input.subarray(8 + invoiceLength)], {
@@ -52,7 +78,38 @@ export async function serveDesktopIpc(): Promise<void> {
       undefined,
       process.env['EINVOICE_PDFA_ENABLED'] === 'true' ? undefined : null,
     )
-    writeResponse(result.status, result.body)
+    if (responseWithPdfaStatus && result.status === 200) {
+      const validation = result.headers['x-pdfa-validation']
+      const status =
+        validation === 'passed'
+          ? 1
+          : validation === 'skipped'
+            ? 2
+            : validation === 'disabled'
+              ? 3
+              : undefined
+      if (status === undefined || typeof result.body === 'string') {
+        writeResponse(
+          500,
+          JSON.stringify({
+            error: {
+              code: 'GENERATION_FAILED',
+              message: 'PDF/A status unavailable.',
+            },
+          }),
+        )
+      } else {
+        const header = Buffer.alloc(2)
+        header.writeUInt16BE(200)
+        process.stdout.write(header)
+        process.stdout.write(Buffer.from('EINV2\n'))
+        process.stdout.write(Buffer.from([status]))
+        process.stdout.write(result.body)
+      }
+    } else {
+      // Preserve the original frame for legacy desktop clients and errors.
+      writeResponse(result.status, result.body)
+    }
   } catch {
     writeResponse(
       400,

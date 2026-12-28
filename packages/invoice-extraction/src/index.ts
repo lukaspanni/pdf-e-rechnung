@@ -2,6 +2,7 @@ import { mapExtractionResultToDraft } from './draft'
 
 export type {
   AiExtractionAdapter,
+  AddressCountryEvidence,
   AddressOccurrenceEvidence,
   CandidateProvenance,
   ExtractionCertainty,

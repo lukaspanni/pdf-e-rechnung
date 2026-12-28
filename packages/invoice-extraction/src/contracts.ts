@@ -22,6 +22,19 @@ export type AddressOccurrenceEvidence = {
   label?: string
 }
 
+export type AddressCountryEvidence =
+  | {
+      kind: 'recognized'
+      rawValue: string
+      code: string
+      source: FieldSource
+    }
+  | {
+      kind: 'unrecognized'
+      rawValue: string
+      source: FieldSource
+    }
+
 export type ExtractedValue<T> = {
   value: T
   certainty: ExtractionCertainty
@@ -40,7 +53,9 @@ export type ExtractedValue<T> = {
   label?: string
   labelDistance?: number
   addressOccurrences?: Array<AddressOccurrenceEvidence>
+  /** Country code retained for existing candidate producers. */
   addressCountryCode?: string
+  addressCountryEvidence?: AddressCountryEvidence
   textSegments?: FieldSource['textSegments']
   fieldSources?: Partial<Record<keyof ExtractedLine, FieldSource>>
   tableContext?: string

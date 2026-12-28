@@ -123,13 +123,19 @@ describe('invoice defaults in the workspace', () => {
     expect(await screen.findByLabelText('Einheit 1')).toHaveValue('C62')
     expect(screen.getByLabelText('Umsatzsteuersatz 1')).toHaveValue('19')
     expect(
-      screen.getByText('Lokales Datum bei Erkennung – nicht aus PDF – prüfen'),
+      screen.getByText('Lokales Datum · prüfen'),
     ).toBeInTheDocument()
     expect(
       screen.getAllByText(
-        'Standardwert aus Einstellungen – nicht aus PDF – prüfen',
+        'Einstellungen · prüfen',
       ),
-    ).toHaveLength(2)
+    ).toHaveLength(4)
+    expect(container.querySelector('#invoice-seller-countryCode')).toHaveValue(
+      'DE',
+    )
+    expect(container.querySelector('#invoice-buyer-countryCode')).toHaveValue(
+      'DE',
+    )
     expect(
       screen.getByRole('button', { name: 'ZUGFeRD herunterladen' }),
     ).toBeDisabled()

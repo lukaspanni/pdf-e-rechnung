@@ -16,6 +16,7 @@ import { reviewedProfileDraft } from '../../../../packages/invoice-core/test/rev
 import { Home } from './index'
 import type { DocumentModel } from '@app/pdf-core'
 import type * as InvoiceExtraction from '@app/invoice-extraction'
+import { Toaster } from '@/components/ui/sonner'
 
 const viewerCallbacks = vi.hoisted(() => ({
   loads: [] as Array<(document: DocumentModel) => void>,
@@ -150,14 +151,14 @@ describe('Home', () => {
     expect(await screen.findByDisplayValue('Fiktiv GmbH')).toBeInTheDocument()
     expect(screen.getByLabelText('IBAN')).toHaveValue('DE89370400440532013000')
     expect(screen.getByLabelText('BIC')).toHaveValue('COBADEFFXXX')
-    expect(screen.getAllByText('Aus Einstellungen – prüfen')).toHaveLength(3)
+    expect(screen.getAllByText('Einstellungen · prüfen')).toHaveLength(5)
     expect(
       screen.getByRole('button', { name: 'ZUGFeRD herunterladen' }),
     ).toBeDisabled()
     expect(vi.mocked(runInvoiceExtraction).mock.calls.at(-1)?.[1]).toEqual({
       invoiceNumberPatterns: [],
     })
-    expect(localStorage.getItem('pdf-e-rechnung.settings.v2')).toContain(
+    expect(localStorage.getItem('pdf-e-rechnung.settings.v3')).toContain(
       'Fiktiv GmbH',
     )
   })
@@ -218,7 +219,7 @@ describe('Home', () => {
       target: { value: 'Cancel GmbH' },
     })
     await user.click(within(dialog).getByRole('button', { name: 'Abbrechen' }))
-    expect(localStorage.getItem('pdf-e-rechnung.settings.v2')).toBeNull()
+    expect(localStorage.getItem('pdf-e-rechnung.settings.v3')).toBeNull()
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
@@ -246,11 +247,12 @@ describe('Home', () => {
     )
     await user.click(within(dialog).getByRole('button', { name: 'Speichern' }))
     expect(
-      JSON.parse(localStorage.getItem('pdf-e-rechnung.settings.v2')!),
+      JSON.parse(localStorage.getItem('pdf-e-rechnung.settings.v3')!),
     ).toEqual({
-      version: 2,
+      version: 3,
       invoiceNumberPatterns: ['INV-\\d+'],
       sellerProfile: {},
+      skipPdfaValidation: true,
     })
   })
 
@@ -514,12 +516,47 @@ describe('Home', () => {
     delete draft.profileAssociation
     delete draft.profileSuggestionRevision
     vi.mocked(runInvoiceExtraction).mockResolvedValueOnce({ ...result, draft })
-    const generator = { generate: vi.fn() }
-    const { container } = render(<Home generator={generator} />)
-    await user.upload(
-      screen.getByLabelText('PDF-Datei'),
-      new File(['pdf'], 'synthetic.pdf', { type: 'application/pdf' }),
+    const generator = {
+      generate: vi.fn().mockRejectedValue(new Error('Export fehlgeschlagen')),
+    }
+    generator.generate
+      .mockResolvedValueOnce({
+        pdf: new Uint8Array([37, 80, 68, 70, 45]),
+        pdfaValidation: 'skipped',
+      })
+      .mockResolvedValueOnce({
+        pdf: new Uint8Array([37, 80, 68, 70, 45]),
+        pdfaValidation: 'disabled',
+      })
+      .mockResolvedValueOnce({
+        pdf: new Uint8Array([37, 80, 68, 70, 45]),
+        pdfaValidation: 'passed',
+      })
+      .mockResolvedValueOnce({
+        pdf: new Uint8Array([37, 80, 68, 70, 45]),
+        pdfaValidation: 'disabled',
+      })
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {})
+    vi.stubGlobal(
+      'URL',
+      Object.assign(class extends URL {}, {
+        createObjectURL: vi.fn(() => 'blob:test'),
+        revokeObjectURL: vi.fn(),
+      }),
     )
+    const { container, rerender } = render(
+      <>
+        <Toaster />
+        <Home generator={generator} />
+      </>,
+    )
+    const file = new File(['pdf'], 'synthetic.pdf', { type: 'application/pdf' })
+    Object.defineProperty(file, 'arrayBuffer', {
+      value: () => Promise.resolve(new Uint8Array([37, 80, 68, 70, 45]).buffer),
+    })
+    await user.upload(screen.getByLabelText('PDF-Datei'), file)
     await screen.findByDisplayValue(mockInvoice.seller.name)
     expect(container.querySelector('#invoice-seller-street')).toHaveValue(
       mockInvoice.seller.street,
@@ -558,6 +595,115 @@ describe('Home', () => {
       }),
     )
     expect(download).toBeEnabled()
+    expect(screen.queryByText(/PDF\/A-Prüfung:/)).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Ohne PDF\/A-Prüfung/ }),
+    ).not.toBeInTheDocument()
+    await user.click(download)
+    await waitFor(() => expect(generator.generate).toHaveBeenCalledTimes(1))
+    expect(generator.generate.mock.calls[0]?.[2]).toEqual({
+      skipPdfaValidation: true,
+    })
+    await waitFor(() => expect(download).toBeEnabled())
+    expect(
+      await screen.findByText(
+        /PDF\/A-Prüfung wurde für diesen Export übersprungen/,
+      ),
+    ).toBeInTheDocument()
+    expect(click.mock.contexts[0]).toHaveProperty(
+      'download',
+      'synthetic-pdfa-ungeprueft.pdf',
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    const skipSetting = screen.getByRole('checkbox', {
+      name: 'PDF/A-3b-Prüfung beim Export überspringen',
+    })
+    expect(skipSetting).toBeChecked()
+    await user.click(skipSetting)
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(screen.queryByText(/PDF\/A-Prüfung:/)).not.toBeInTheDocument()
+    expect(
+      JSON.parse(localStorage.getItem('pdf-e-rechnung.settings.v3') ?? '{}'),
+    ).toMatchObject({ version: 3, skipPdfaValidation: false })
+
+    await user.click(download)
+    await waitFor(() => expect(generator.generate).toHaveBeenCalledTimes(2))
+    expect(generator.generate.mock.calls[1]).toHaveLength(2)
+    await waitFor(() => expect(download).toBeEnabled())
+    const exportError = await screen.findByText(
+      /PDF\/A-Prüfung ist in diesem Dienst deaktiviert/,
+    )
+    expect(exportError).toHaveTextContent(
+      'Die Rechnung wurde nicht heruntergeladen',
+    )
+    expect(click).toHaveBeenCalledTimes(1)
+    const closeExportError = screen.getByRole('button', {
+      name: 'Fehlermeldung schließen',
+    })
+    fireEvent.click(closeExportError)
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/PDF\/A-Prüfung ist in diesem Dienst deaktiviert/),
+      ).not.toBeInTheDocument(),
+    )
+
+    await user.click(download)
+    await waitFor(() => expect(generator.generate).toHaveBeenCalledTimes(3))
+    await waitFor(() => expect(download).toBeEnabled())
+    expect(generator.generate.mock.calls[2]).toHaveLength(2)
+    expect(click.mock.contexts[1]).toHaveProperty(
+      'download',
+      'synthetic-zugferd.pdf',
+    )
+    expect(
+      screen.queryByRole('button', { name: 'Fehlermeldung schließen' }),
+    ).not.toBeInTheDocument()
+
+    const disabledCapability = () =>
+      Promise.resolve({ kind: 'disabled' } as const)
+    rerender(
+      <>
+        <Toaster />
+        <Home generator={generator} loadCapability={disabledCapability} />
+      </>,
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('checkbox', {
+          name: 'PDF/A-3b-Prüfung beim Export überspringen',
+        }),
+      ).not.toBeInTheDocument(),
+    )
+    await user.keyboard('{Escape}')
+
+    await user.click(download)
+    await waitFor(() => expect(generator.generate).toHaveBeenCalledTimes(4))
+    expect(generator.generate.mock.calls[3]?.[2]).toEqual({
+      skipPdfaValidation: true,
+    })
+    expect(
+      JSON.parse(localStorage.getItem('pdf-e-rechnung.settings.v3') ?? '{}'),
+    ).toMatchObject({ version: 3, skipPdfaValidation: false })
+    await waitFor(() => expect(download).toBeEnabled())
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'PDF/A-Prüfung ist in diesem Dienst deaktiviert',
+    )
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'nicht auf PDF/A-Konformität geprüft',
+    )
+    expect(click.mock.contexts[2]).toHaveProperty(
+      'download',
+      'synthetic-pdfa-ungeprueft.pdf',
+    )
+
+    click.mockRestore()
+    generator.generate.mockClear()
     fireEvent.change(container.querySelector('#invoice-seller-name')!, {
       target: { value: 'Andere GmbH' },
     })
@@ -720,7 +866,7 @@ describe('Home', () => {
 
   it('saves custom invoice number matching patterns and uses them for extraction', async () => {
     const user = userEvent.setup()
-    const storageKey = 'pdf-e-rechnung.settings.v2'
+    const storageKey = 'pdf-e-rechnung.settings.v3'
     const values = new Map<string, string>()
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => values.get(key) ?? null,
@@ -796,6 +942,38 @@ describe('Home', () => {
     expect(new Set(controls.map((control) => control.id)).size).toBe(
       controls.length,
     )
+  })
+
+  it('hides PDF/A settings only when desktop capability is definitively disabled', async () => {
+    const user = userEvent.setup()
+    const disabled = () => Promise.resolve({ kind: 'disabled' } as const)
+    render(<Home loadCapability={disabled} />)
+
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('checkbox', {
+          name: 'PDF/A-3b-Prüfung beim Export überspringen',
+        }),
+      ).not.toBeInTheDocument(),
+    )
+  })
+
+  it('keeps PDF/A settings visible when desktop capability is unknown', async () => {
+    const user = userEvent.setup()
+    const unavailable = () => Promise.reject(new Error('bridge unavailable'))
+    render(<Home loadCapability={unavailable} />)
+
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    expect(
+      await screen.findByRole('checkbox', {
+        name: 'PDF/A-3b-Prüfung beim Export überspringen',
+      }),
+    ).toBeInTheDocument()
   })
 
   it('shows the selected PDF', async () => {

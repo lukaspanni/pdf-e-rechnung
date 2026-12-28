@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  applySellerProfile,
   confirmDraftField,
   confirmPaymentReview,
   createInvoiceDraft,
@@ -79,6 +80,134 @@ describe('invoice suggestions', () => {
     ).toContain('Lokales Datum')
     expect(() => verifyInvoiceDraft(result)).toThrow()
   })
+
+  it('suggests DE for genuinely missing seller and buyer countries', () => {
+    const result = applyInvoiceDefaults(makeDraft(), settings, '2026-01-01')
+    for (const field of [result.seller.countryCode, result.buyer.countryCode]) {
+      expect(field).toEqual({
+        value: 'DE',
+        status: 'profile-suggested',
+        origin: 'settings-default',
+      })
+    }
+    expect(buildReviewQueue(result).map((issue) => issue.path)).toEqual(
+      expect.arrayContaining(['seller.countryCode', 'buyer.countryCode']),
+    )
+    expect(() => verifyInvoiceDraft(result)).toThrow()
+  })
+
+  it('preserves extracted foreign evidence and reviewer country decisions', () => {
+    const draft = applyInvoiceDefaults(makeDraft(), settings, '2026-01-01')
+    draft.seller.countryCode = {
+      value: 'FR',
+      status: 'uncertain',
+      source,
+      extractedValue: 'FR',
+    }
+    draft.buyer.countryCode = confirmDraftField(
+      editDraftField(draft.buyer.countryCode, 'CH'),
+    )
+    const profile = { countryCode: 'DE' }
+    const result = applySellerProfile(
+      applyInvoiceDefaults(
+        draft,
+        { ...settings, sellerProfile: profile },
+        '2026-01-01',
+      ),
+      profile,
+    )
+    expect(result.seller.countryCode).toEqual(draft.seller.countryCode)
+    expect(result.buyer.countryCode).toEqual(draft.buyer.countryCode)
+  })
+
+  it('exposes later country evidence on re-extraction instead of keeping DE', () => {
+    const initial = applyInvoiceDefaults(makeDraft(), settings, '2026-01-01')
+    initial.buyer.countryCode = confirmDraftField(
+      editDraftField(initial.buyer.countryCode, 'CH'),
+    )
+    const extracted = makeDraft()
+    extracted.seller.countryCode = {
+      value: 'FR',
+      status: 'uncertain',
+      source,
+      extractedValue: 'FR',
+    }
+    const result = reconcileInvoiceDefaults(
+      extracted,
+      initial,
+      settings,
+      '2026-01-02',
+    )
+    expect(result.seller.countryCode).toEqual(extracted.seller.countryCode)
+    expect(result.buyer.countryCode).toEqual(initial.buyer.countryCode)
+  })
+
+  it('exposes later unresolved country evidence over an untouched seller profile suggestion', () => {
+    const profile = { countryCode: 'FR' }
+    const profileSettings = { ...settings, sellerProfile: profile }
+    const initial = applySellerProfile(
+      applyInvoiceDefaults(makeDraft(), profileSettings, '2026-01-01'),
+      profile,
+    )
+    const extracted = makeDraft()
+    extracted.seller.countryCode = { status: 'missing', source }
+
+    const result = reconcileInvoiceDefaults(
+      extracted,
+      initial,
+      profileSettings,
+      '2026-01-02',
+    )
+
+    expect(result.seller.countryCode).toEqual({
+      status: 'missing',
+      source,
+    })
+  })
+
+  it.each([
+    {
+      label: 'source text',
+      party: 'seller' as const,
+      field: { status: 'missing' as const, source },
+    },
+    {
+      label: 'alternative readings',
+      party: 'buyer' as const,
+      field: {
+        status: 'missing' as const,
+        alternatives: [
+          { value: 'FR', source },
+          { value: 'AT', source: { ...source, sourceItemIds: ['2'] } },
+        ],
+      },
+    },
+    {
+      label: 'competing evidence',
+      party: 'seller' as const,
+      field: {
+        status: 'missing' as const,
+        competingEvidence: { value: 'CH', source },
+      },
+    },
+  ])(
+    'shows a later missing country with $label instead of retaining DE',
+    ({ party, field }) => {
+      const initial = applyInvoiceDefaults(makeDraft(), settings, '2026-01-01')
+      const extracted = makeDraft()
+      extracted[party].countryCode = field
+
+      const result = reconcileInvoiceDefaults(
+        extracted,
+        initial,
+        settings,
+        '2026-01-02',
+      )
+
+      expect(result[party].countryCode).toEqual(field)
+      expect(result[party].countryCode.value).toBeUndefined()
+    },
+  )
 
   it('blocks export independently for each unconfirmed suggestion', () => {
     let draft = reviewedProfileDraft()

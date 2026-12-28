@@ -912,7 +912,14 @@ export function validateInvoiceDraft(
     ['payment.iban', draft.payment.iban, z.string().regex(/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/)],
   ] as const) {
     if (field.value && !schema.safeParse(field.value).success)
-      issues.push({ path, message: 'Ungültiges Format; bitte korrigieren', severity: 'error' })
+      issues.push({
+        path,
+        message:
+          path === 'seller.countryCode' || path === 'buyer.countryCode'
+            ? 'Bitte den zweistelligen ISO-Ländercode eingeben (z. B. DE statt Deutschland).'
+            : 'Ungültiges Format; bitte korrigieren',
+        severity: 'error',
+      })
   }
   if (!effectiveInvoiceLines(draft).length)
     issues.push({ path: 'lines', message: 'Mindestens eine Position hinzufügen', severity: 'error' })

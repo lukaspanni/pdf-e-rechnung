@@ -3,12 +3,13 @@ import {
   occurrenceContextKey,
   setDuplicatePageDecision,
 } from '@app/invoice-core'
-import { Field } from './invoice-editor-field'
+import { BulkConfirmButton, Field } from './invoice-editor-field'
 import type { InvoiceDraft } from '@app/invoice-core'
 import type { PdfViewerController } from '@/lib/pdf-source'
 import type {
   ApplyInvoiceUpdate,
   BindInvoiceField,
+  GetBulkConfirmationControl,
   UpdateInvoiceField,
 } from './invoice-editor-types'
 import {
@@ -23,12 +24,14 @@ export function InvoiceLines({
   update,
   applyUpdate,
   viewerController,
+  getBulkConfirmationControl,
 }: {
   draft: InvoiceDraft
   bind: BindInvoiceField
   update: UpdateInvoiceField
   applyUpdate: ApplyInvoiceUpdate
   viewerController?: PdfViewerController | null | undefined
+  getBulkConfirmationControl: GetBulkConfirmationControl
 }) {
   const addLine = () =>
     applyUpdate((current) => ({
@@ -175,6 +178,13 @@ export function InvoiceLines({
                 className="grid grid-cols-2 gap-2 border-b border-stone-200 py-3"
                 key={extractionLineSourceKey(line) ?? line.manualId ?? index}
               >
+                <div className="col-span-2 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-medium">Position {index + 1}</h3>
+                  <BulkConfirmButton
+                    title={`Position ${index + 1}`}
+                    {...getBulkConfirmationControl('lines', index)}
+                  />
+                </div>
                 {line.reconciliationRequired && (
                   <div className="col-span-2 text-xs text-amber-800">
                     Position oder Spaltenzuordnung ist nicht eindeutig. Bitte
@@ -253,6 +263,7 @@ export function InvoiceLines({
                   label={`Einheit ${index + 1}`}
                   {...bind(`lines.${index}.unitCode`, line.unitCode)}
                   onChange={(v) => update(`lines.${index}.unitCode`, v)}
+                  control={{ kind: 'unit-code' }}
                 />
                 <Field
                   label={`Einzelpreis ${index + 1}`}

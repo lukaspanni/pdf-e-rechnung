@@ -1,6 +1,9 @@
 import { AlertCircle, CheckCircle2, Circle, Info } from 'lucide-react'
 import { formatMoney } from '@app/invoice-core'
-import type { DraftField } from '@app/invoice-core'
+import { UnitCodeControl } from './unit-code-control'
+import type { DraftField, ExtractionStatus } from '@app/invoice-core'
+import type { BulkConfirmSection } from './invoice-editor-bulk-confirm'
+import type { BulkConfirmationControl } from './invoice-editor-types'
 import { fieldNeedsReview } from '@/lib/review'
 import { Button } from '@/components/ui/button'
 import { DecimalInput } from '@/components/decimal-input'
@@ -12,6 +15,10 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+
+type FieldControl = {
+  kind: 'unit-code'
+}
 
 type FieldProps = {
   path: string
@@ -30,9 +37,28 @@ type FieldProps = {
   percentage?: boolean
   compact?: boolean
   issue?: string | undefined
+  control?: FieldControl
 }
 
 export const fieldId = (path: string) => `invoice-${path.replaceAll('.', '-')}`
+
+const statusLabels: Record<ExtractionStatus, string> = {
+  extracted: 'erkannt',
+  uncertain: 'prüfen',
+  'profile-suggested': 'prüfen',
+  'user-confirmed': 'bestätigt',
+  'user-edited': 'bearbeitet',
+  missing: 'nicht erkannt',
+}
+
+const statusDescriptions: Record<ExtractionStatus, string> = {
+  extracted: 'erkannt, aber noch nicht bestätigt',
+  uncertain: 'unsicher und zu prüfen',
+  'profile-suggested': 'vorgeschlagen und zu prüfen',
+  'user-confirmed': 'bestätigt',
+  'user-edited': 'manuell bearbeitet',
+  missing: 'nicht erkannt',
+}
 
 export function Field({
   path,
@@ -51,6 +77,7 @@ export function Field({
   percentage,
   compact,
   issue,
+  control,
 }: FieldProps) {
   const id = fieldId(path)
   const value =
@@ -134,6 +161,22 @@ export function Field({
   ]
     .filter(Boolean)
     .join(' · ')
+  const settingsOrigin =
+    field.origin === 'settings-default' || field.origin === 'settings-profile'
+  const originLabel = settingsOrigin
+    ? field.origin === 'settings-default' && path === 'issueDate'
+      ? 'Lokales Datum'
+      : 'Einstellungen'
+    : undefined
+  const provenanceDetails =
+    field.origin === 'settings-default'
+      ? `Ursprünglicher Vorschlag: ${path === 'issueDate' ? 'lokales Datum bei Erkennung' : 'Standardwert aus Einstellungen'}; nicht aus PDF übernommen. Status: ${statusDescriptions[field.status]}.`
+      : field.origin === 'settings-profile'
+        ? `Vorschlag aus Einstellungen zum Rechnungsstellerprofil; nicht aus PDF übernommen. Status: ${statusDescriptions[field.status]}.`
+        : undefined
+  const tooltipDetails = [provenanceDetails, details]
+    .filter(Boolean)
+    .join(' · ')
   const statusIcon = needsReview ? (
     <AlertCircle className="size-3.5 text-amber-700" aria-hidden="true" />
   ) : field.status === 'missing' ? (
@@ -143,11 +186,25 @@ export function Field({
   )
   return (
     <div
-      className={`grid gap-1 text-xs font-medium text-stone-700 ${inline ? 'grid-cols-[minmax(8rem,0.9fr)_minmax(0,1.5fr)] items-center gap-x-3' : ''}`}
+      data-invoice-field=""
+      className={`grid min-w-0 self-start gap-1 text-xs font-medium text-stone-700 ${inline ? 'grid-cols-[minmax(8rem,0.9fr)_minmax(0,1.5fr)] items-center gap-x-3' : ''}`}
     >
       <label htmlFor={id}>{label}</label>
       <span className="grid min-w-0 gap-1">
-        {multiline ? (
+        {control?.kind === 'unit-code' ? (
+          <UnitCodeControl
+            id={id}
+            name={id}
+            label={label}
+            value={value}
+            onChange={onChange}
+            onFocus={() => onSelect(path, field)}
+            invalid={invalid}
+            describedBy={issue ? `${id}-issue` : undefined}
+            selected={selected}
+            needsReview={needsReview}
+          />
+        ) : multiline ? (
           <Textarea {...common} className={className} />
         ) : decimalInput ? (
           <DecimalInput
@@ -188,34 +245,15 @@ export function Field({
         <span className="flex min-h-7 items-center justify-between gap-2 font-normal text-stone-500">
           <span className="flex min-w-0 items-center gap-1">
             {statusIcon}
-            {field.status === 'missing' && <span>Nicht erkannt</span>}
-            {field.origin === 'settings-default' && (
+            {field.status === 'missing' && !settingsOrigin && (
+              <span>Nicht erkannt</span>
+            )}
+            {originLabel && (
               <span>
-                {field.status !== 'profile-suggested' &&
-                  'Ursprünglicher Vorschlag: '}
-                {path === 'issueDate'
-                  ? field.status === 'profile-suggested'
-                    ? 'Lokales Datum bei Erkennung'
-                    : 'lokales Datum'
-                  : 'Standardwert aus Einstellungen'}
-                {' – nicht aus PDF'}
-                {field.status === 'profile-suggested'
-                  ? ' – prüfen'
-                  : field.status === 'user-edited'
-                    ? ' – bearbeitet'
-                    : ' – bestätigt'}
+                {originLabel} · {statusLabels[field.status]}
               </span>
             )}
-            {field.origin === 'settings-profile' && (
-              <span>
-                {field.status === 'profile-suggested'
-                  ? 'Aus Einstellungen – prüfen'
-                  : field.status === 'user-edited'
-                    ? 'Aus Einstellungen – bearbeitet'
-                    : 'Aus Einstellungen – bestätigt'}
-              </span>
-            )}
-            {details && (
+            {tooltipDetails && (
               <span className="inline-flex items-center gap-1">
                 {shortDetails && <span>{shortDetails}</span>}
                 <TooltipProvider>
@@ -226,13 +264,13 @@ export function Field({
                         name={`${id}-details`}
                         type="button"
                         className="text-stone-500 hover:text-stone-900 focus-visible:outline-2 focus-visible:outline-stone-600"
-                        aria-label={`Details zu ${label}: ${details}`}
+                        aria-label={`Details zu ${label}: ${tooltipDetails}`}
                         onClick={(event) => event.preventDefault()}
                       >
                         <Info className="size-3.5" aria-hidden="true" />
                       </button>
                     </TooltipTrigger>
-                    <TooltipContent>{details}</TooltipContent>
+                    <TooltipContent>{tooltipDetails}</TooltipContent>
                   </Tooltip>
                 </TooltipProvider>
               </span>
@@ -309,19 +347,62 @@ export function Section({
   title,
   children,
   columns = 2,
+  bulkConfirm,
 }: {
   title: string
   children: React.ReactNode
   columns?: 1 | 2
+  bulkConfirm?: BulkConfirmationControl
 }) {
   return (
     <section className="border-b border-stone-200 px-4 py-4">
-      <h2 className="mb-3 text-sm font-semibold text-stone-900">{title}</h2>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-stone-900">{title}</h2>
+        {bulkConfirm && <BulkConfirmButton title={title} {...bulkConfirm} />}
+      </div>
       <div
         className={`grid gap-3 ${columns === 2 ? 'sm:grid-cols-2' : 'grid-cols-1'}`}
       >
         {children}
       </div>
     </section>
+  )
+}
+
+export function BulkConfirmButton({
+  title,
+  section,
+  lineIndex,
+  eligibleCount,
+  onConfirm,
+}: {
+  title: string
+  section: BulkConfirmSection
+  lineIndex?: number
+  eligibleCount: number
+  onConfirm: () => void
+}) {
+  if (eligibleCount < 1) return null
+
+  const text =
+    eligibleCount === 1
+      ? '1 prüfbares Feld bestätigen'
+      : `${eligibleCount} prüfbare Felder bestätigen`
+  const id =
+    section === 'lines' && lineIndex !== undefined
+      ? `invoice-lines-${lineIndex}-bulk-confirm`
+      : `invoice-${section}-bulk-confirm`
+  return (
+    <Button
+      id={id}
+      name={id}
+      type="button"
+      size="sm"
+      variant="outline"
+      aria-label={`Prüfbare Felder in ${title} bestätigen: ${eligibleCount}`}
+      onClick={onConfirm}
+    >
+      {text}
+    </Button>
   )
 }

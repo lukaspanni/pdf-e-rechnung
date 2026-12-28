@@ -4,13 +4,26 @@ import {
   releaseProfileSeller,
 } from '@app/invoice-core'
 import { Field, Section } from './invoice-editor-field'
+import { useSellerProfileSaveAction } from './invoice-editor-seller-profile-save'
 import type { InvoiceDraft, SellerProfile } from '@app/invoice-core'
 import type {
   ApplyInvoiceUpdate,
   BindInvoiceField,
+  GetBulkConfirmationControl,
   UpdateInvoiceField,
 } from './invoice-editor-types'
 import { Button } from '@/components/ui/button'
+
+export type {
+  SellerProfileSaveChoice,
+  SellerProfileSaveConfirmation,
+  SellerProfileSaveOutcome,
+  SellerProfileSaveRequest,
+} from './invoice-editor-seller-profile-save'
+
+type SaveSellerProfile = NonNullable<
+  Parameters<typeof useSellerProfileSaveAction>[0]['onSaveSellerProfile']
+>
 
 export function InvoiceParties({
   draft,
@@ -18,13 +31,26 @@ export function InvoiceParties({
   bind,
   update,
   applyUpdate,
+  chooseAlternative,
+  getBulkConfirmationControl,
+  onSaveSellerProfile,
 }: {
   draft: InvoiceDraft
   sellerProfile: SellerProfile
   bind: BindInvoiceField
   update: UpdateInvoiceField
   applyUpdate: ApplyInvoiceUpdate
+  chooseAlternative: (path: string, index: number) => void
+  getBulkConfirmationControl: GetBulkConfirmationControl
+  onSaveSellerProfile?: SaveSellerProfile
 }) {
+  const { updateSeller, action: sellerProfileSaveAction } =
+    useSellerProfileSaveAction({
+      draft,
+      sellerProfile,
+      update,
+      ...(onSaveSellerProfile ? { onSaveSellerProfile } : {}),
+    })
   const profileFields = [
     ['Name', draft.seller.name, sellerProfile.name],
     ['Straße', draft.seller.street, sellerProfile.street],
@@ -57,9 +83,14 @@ export function InvoiceParties({
     bic.profileAccountIban &&
     normalizedIban !== bic.profileAccountIban.replace(/\s/g, '').toUpperCase(),
   )
+
   return (
     <>
-      <Section title="Rechnungssteller" columns={1}>
+      <Section
+        title="Rechnungssteller"
+        columns={1}
+        bulkConfirm={getBulkConfirmationControl('seller')}
+      >
         {(Object.values(sellerProfile).some(Boolean) ||
           unpairedProfileBic ||
           Object.values(draft.seller).some(
@@ -119,41 +150,52 @@ export function InvoiceParties({
         <Field
           label="Name"
           {...bind('seller.name', draft.seller.name)}
-          onChange={(v) => update('seller.name', v)}
+          onChange={(v) => updateSeller('seller.name', v)}
           inline
         />
         <Field
           label="Straße"
           {...bind('seller.street', draft.seller.street)}
-          onChange={(v) => update('seller.street', v)}
+          onChange={(v) => updateSeller('seller.street', v)}
           inline
         />
         <Field
           label="PLZ"
           {...bind('seller.postalCode', draft.seller.postalCode)}
-          onChange={(v) => update('seller.postalCode', v)}
+          onChange={(v) => updateSeller('seller.postalCode', v)}
           inline
         />
         <Field
           label="Ort"
           {...bind('seller.city', draft.seller.city)}
-          onChange={(v) => update('seller.city', v)}
+          onChange={(v) => updateSeller('seller.city', v)}
           inline
         />
         <Field
           label="Land"
           {...bind('seller.countryCode', draft.seller.countryCode)}
-          onChange={(v) => update('seller.countryCode', v)}
+          onChange={(v) => updateSeller('seller.countryCode', v)}
+          onChooseAlternative={(index) =>
+            chooseAlternative('seller.countryCode', index)
+          }
           inline
         />
+        <p className="text-xs font-normal text-stone-600">
+          Land bitte mit dem Beleg abgleichen.
+        </p>
         <Field
           label="USt-IdNr."
           {...bind('seller.vatId', draft.seller.vatId ?? { status: 'missing' })}
-          onChange={(v) => update('seller.vatId', v)}
+          onChange={(v) => updateSeller('seller.vatId', v)}
           inline
         />
+        {sellerProfileSaveAction}
       </Section>
-      <Section title="Rechnungsempfänger" columns={1}>
+      <Section
+        title="Rechnungsempfänger"
+        columns={1}
+        bulkConfirm={getBulkConfirmationControl('buyer')}
+      >
         <Field
           label="Name"
           {...bind('buyer.name', draft.buyer.name)}
@@ -182,8 +224,14 @@ export function InvoiceParties({
           label="Land"
           {...bind('buyer.countryCode', draft.buyer.countryCode)}
           onChange={(v) => update('buyer.countryCode', v)}
+          onChooseAlternative={(index) =>
+            chooseAlternative('buyer.countryCode', index)
+          }
           inline
         />
+        <p className="text-xs font-normal text-stone-600">
+          Land bitte mit dem Beleg abgleichen.
+        </p>
       </Section>
     </>
   )

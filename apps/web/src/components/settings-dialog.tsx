@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Plus, Settings2, Trash2 } from 'lucide-react'
+import { UnitCodeControl } from './unit-code-control'
 import type { ExtractionSettings } from '@/lib/extraction-settings'
 import type { SellerProfile } from '@app/invoice-core'
 import {
@@ -23,13 +24,27 @@ import { Input } from '@/components/ui/input'
 type SettingsDialogProps = {
   settings: ExtractionSettings
   onSave: (settings: ExtractionSettings) => void
+  showPdfaValidationSetting?: boolean
 }
 
-export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
+const formatVatInput = (basisPoints: number) =>
+  new Intl.NumberFormat('de-DE', {
+    maximumFractionDigits: 2,
+    useGrouping: false,
+  }).format(basisPoints / 100)
+
+export function SettingsDialog({
+  settings,
+  onSave,
+  showPdfaValidationSetting = true,
+}: SettingsDialogProps) {
   const [open, setOpen] = useState(false)
   const [patterns, setPatterns] = useState(settings.invoiceNumberPatterns)
   const [profile, setProfile] = useState<SellerProfile>(
     settings.sellerProfile ?? {},
+  )
+  const [skipPdfaValidation, setSkipPdfaValidation] = useState(
+    settings.skipPdfaValidation ?? true,
   )
   const [unit, setUnit] = useState(
     settings.lineDefaults?.unitCode ??
@@ -38,10 +53,10 @@ export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
   const [vat, setVat] = useState(
     settings.lineDefaults?.vatRateBasisPoints === null
       ? ''
-      : String(
-          (settings.lineDefaults?.vatRateBasisPoints ??
+      : formatVatInput(
+          settings.lineDefaults?.vatRateBasisPoints ??
             defaultLineDefaults.vatRateBasisPoints ??
-            0) / 100,
+            0,
         ),
   )
   const normalizedUnit = unit.trim().toUpperCase()
@@ -69,6 +84,7 @@ export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
         .map((pattern) => pattern.trim())
         .filter(Boolean),
       sellerProfile: normalizeSellerProfile(profile),
+      skipPdfaValidation,
       ...(settings.lineDefaults ||
       lineDefaults.unitCode !== defaultLineDefaults.unitCode ||
       lineDefaults.vatRateBasisPoints !== defaultLineDefaults.vatRateBasisPoints
@@ -82,12 +98,13 @@ export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
     if (nextOpen) {
       setPatterns(settings.invoiceNumberPatterns)
       setProfile(settings.sellerProfile ?? {})
+      setSkipPdfaValidation(settings.skipPdfaValidation ?? true)
       const defaults = settings.lineDefaults ?? defaultLineDefaults
       setUnit(defaults.unitCode ?? '')
       setVat(
         defaults.vatRateBasisPoints === null
           ? ''
-          : String(defaults.vatRateBasisPoints / 100),
+          : formatVatInput(defaults.vatRateBasisPoints),
       )
     }
     setOpen(nextOpen)
@@ -120,6 +137,51 @@ export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
             Treffer.
           </DialogDescription>
         </DialogHeader>
+
+        {showPdfaValidationSetting && (
+          <section
+            aria-labelledby="pdfa-validation-heading"
+            className="border-b border-stone-200 pb-4"
+          >
+            <h3
+              id="pdfa-validation-heading"
+              className="mb-2 text-sm font-medium"
+            >
+              PDF/A-Prüfung
+            </h3>
+            <div className="flex items-start gap-2">
+              <input
+                id="settings-skip-pdfa-validation"
+                name="settings-skip-pdfa-validation"
+                type="checkbox"
+                className="mt-1 size-4 accent-stone-800"
+                checked={skipPdfaValidation}
+                aria-describedby="settings-pdfa-validation-description"
+                onChange={(event) =>
+                  setSkipPdfaValidation(event.currentTarget.checked)
+                }
+              />
+              <div className="grid gap-1">
+                <label
+                  htmlFor="settings-skip-pdfa-validation"
+                  className="text-sm font-medium"
+                >
+                  PDF/A-3b-Prüfung beim Export überspringen
+                </label>
+                <p
+                  id="settings-pdfa-validation-description"
+                  className="text-sm text-stone-700"
+                >
+                  Aktiviert (Standard): Die PDF/A-3b-Prüfung läuft nicht. PDF/A-
+                  und ZUGFeRD-Konformität sind damit nicht nachgewiesen; die
+                  Rechnungsdaten- und XML-Prüfungen bleiben aktiv. Deaktiviert:
+                  Die PDF/A-Prüfung wird angefordert. Ist sie nicht verfügbar
+                  oder nicht bestanden, wird kein PDF heruntergeladen.
+                </p>
+              </div>
+            </div>
+          </section>
+        )}
 
         <section aria-labelledby="invoice-number-patterns-heading">
           <h3
@@ -211,15 +273,24 @@ export function SettingsDialog({ settings, onSave }: SettingsDialogProps) {
               <label htmlFor="settings-default-unit" className="text-sm">
                 Einheit (Code)
               </label>
-              <Input
+              <UnitCodeControl
                 id="settings-default-unit"
                 name="settings-default-unit"
+                label="Einheit (Code)"
                 value={unit}
-                aria-invalid={!validUnit}
-                onChange={(event) => setUnit(event.target.value)}
+                invalid={!validUnit}
+                allowNone
+                describedBy={
+                  validUnit ? undefined : 'settings-default-unit-error'
+                }
+                onChange={setUnit}
               />
               {!validUnit && (
-                <p className="text-sm text-red-700" role="alert">
+                <p
+                  id="settings-default-unit-error"
+                  className="text-sm text-red-700"
+                  role="alert"
+                >
                   Bitte einen Code mit bis zu drei Buchstaben oder Ziffern
                   eingeben.
                 </p>

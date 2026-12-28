@@ -25,11 +25,24 @@ async fn generate_einvoice(
     .map_err(|_| sidecar::UNAVAILABLE.to_string())?
 }
 
+#[tauri::command]
+fn pdfa_validation_available(app: tauri::AppHandle) -> Result<bool, String> {
+    let resource = app
+        .path()
+        .resource_dir()
+        .map_err(|_| sidecar::UNAVAILABLE.to_string())?;
+    sidecar::pdfa_validation_enabled(&resource).map_err(|_| sidecar::UNAVAILABLE.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(sidecar::Processes::default())
-        .invoke_handler(tauri::generate_handler![open_devtools, generate_einvoice])
+        .invoke_handler(tauri::generate_handler![
+            open_devtools,
+            generate_einvoice,
+            pdfa_validation_available
+        ])
         .build(tauri::generate_context!())
         .expect("error while building Tauri application");
 
