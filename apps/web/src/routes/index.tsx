@@ -414,6 +414,9 @@ export function Home({
                   settingsRef.current,
                 )
               }}
+              onRestartOnboarding={() =>
+                window.dispatchEvent(new Event('restart-onboarding'))
+              }
               showPdfaValidationSetting={pdfaCapability.kind !== 'disabled'}
             />
           </div>
