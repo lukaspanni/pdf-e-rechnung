@@ -23,10 +23,11 @@ jobs:
             bundle: nsis
             artifact: windows-installer
             path: apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
-          - os: macos-15
-            bundle: dmg
-            artifact: macos-dmg
-            path: apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg
+          # Temporarily disabled; uncomment this entry and the publish steps below to restore macOS releases.
+          # - os: macos-15
+          #   bundle: dmg
+          #   artifact: macos-dmg
+          #   path: apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -131,10 +132,11 @@ jobs:
         with:
           name: windows-installer
           path: windows
-      - uses: actions/download-artifact@v4
-        with:
-          name: macos-dmg
-          path: macos
+      # Temporarily disabled with the macOS build above.
+      # - uses: actions/download-artifact@v4
+      #   with:
+      #     name: macos-dmg
+      #     path: macos
       - name: Publish GitHub release and tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -145,4 +147,5 @@ jobs:
           args=(--target "$GITHUB_SHA" --title "$tag" --generate-notes)
           version_without_build=${RELEASE_VERSION%%+*}
           if [[ "$version_without_build" == *-* ]]; then args+=(--prerelease); fi
-          gh release create "$tag" windows/*-setup.exe macos/*.dmg "${args[@]}"
+          # Restore macos/*.dmg to this command when re-enabling macOS releases.
+          gh release create "$tag" windows/*-setup.exe "${args[@]}"
