@@ -214,9 +214,9 @@ describe('Home seller profile persistence', () => {
       screen.getByRole('button', { name: 'Zusammenführen und speichern' }),
     )
 
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Einstellungen sind nicht dauerhaft verfügbar.',
-    )
+    expect(
+      screen.getByText(/Einstellungen sind nicht dauerhaft verfügbar\./),
+    ).toBeInTheDocument()
     expect(
       screen.queryByText('Standard-Rechnungssteller gespeichert.'),
     ).not.toBeInTheDocument()

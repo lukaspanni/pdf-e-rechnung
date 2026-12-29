@@ -19,9 +19,11 @@ function reviewComplete(value: unknown): boolean {
     const status = value['status']
     return (
       !(
-        typeof status === 'string' &&
+      typeof status === 'string' &&
         ['extracted', 'uncertain', 'profile-suggested'].includes(status)
-      ) && !('competingEvidence' in value && value['competingEvidence'])
+      ) &&
+      !('competingEvidence' in value && value['competingEvidence']) &&
+      !('reviewRequired' in value && value['reviewRequired'])
     )
   }
   return Object.values(value).every(reviewComplete)
