@@ -122,14 +122,8 @@ describe('invoice defaults in the workspace', () => {
     )
     expect(await screen.findByLabelText('Einheit 1')).toHaveValue('C62')
     expect(screen.getByLabelText('Umsatzsteuersatz 1')).toHaveValue('19')
-    expect(
-      screen.getByText('Lokales Datum · prüfen'),
-    ).toBeInTheDocument()
-    expect(
-      screen.getAllByText(
-        'Einstellungen · prüfen',
-      ),
-    ).toHaveLength(4)
+    expect(screen.getByText('Lokales Datum · prüfen')).toBeInTheDocument()
+    expect(screen.getAllByText('Einstellungen · prüfen')).toHaveLength(4)
     expect(container.querySelector('#invoice-seller-countryCode')).toHaveValue(
       'DE',
     )
@@ -235,3 +229,4 @@ describe('invoice defaults in the workspace', () => {
     expect(screen.getByLabelText('Umsatzsteuersatz 1')).toHaveValue('19')
   })
 })
+vi.mock('@/components/onboarding', () => ({ Onboarding: () => null }))

@@ -221,3 +221,4 @@ describe('Home seller profile persistence', () => {
     expect(within(dialog).getByLabelText('Name')).toHaveValue('')
   })
 })
+vi.mock('@/components/onboarding', () => ({ Onboarding: () => null }))

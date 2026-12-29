@@ -18,6 +18,8 @@ import type { DocumentModel } from '@app/pdf-core'
 import type * as InvoiceExtraction from '@app/invoice-extraction'
 import { Toaster } from '@/components/ui/sonner'
 
+vi.mock('@/components/onboarding', () => ({ Onboarding: () => null }))
+
 const viewerCallbacks = vi.hoisted(() => ({
   loads: [] as Array<(document: DocumentModel) => void>,
   errors: [] as Array<() => void>,
