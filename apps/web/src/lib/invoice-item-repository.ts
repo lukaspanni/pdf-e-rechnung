@@ -27,8 +27,8 @@ export async function addReusableInvoiceItem(
   db: AppDatabase,
   item: ReusableInvoiceItem,
 ): Promise<void> {
-  if (!parseReusableInvoiceItem(item))
-    throw new InvoiceItemStoreError('invalid')
+  const canonicalItem = parseReusableInvoiceItem(item)
+  if (!canonicalItem) throw new InvoiceItemStoreError('invalid')
   let issue: InvoiceItemStoreError['code'] | undefined
   try {
     await db.transaction(['lineItems'], 'readwrite', (tx) => {
@@ -40,12 +40,18 @@ export async function addReusableInvoiceItem(
           tx.abort()
           return
         }
-        if (request.result.some((record) => record.id === item.id)) {
+        const records = parseReusableInvoiceItems(request.result)
+        if (!records) {
+          issue = 'invalid'
+          tx.abort()
+          return
+        }
+        if (records.some((record) => record.id === canonicalItem.id)) {
           issue = 'collision'
           tx.abort()
           return
         }
-        store.add(item)
+        store.add(canonicalItem)
       }
       return () => undefined
     })

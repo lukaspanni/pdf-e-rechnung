@@ -82,7 +82,11 @@ describe('IndexedDB reusable invoice item repository', () => {
 
   it('stores validated prices and taxes and allows duplicate descriptions', async () => {
     const db = await open()
-    await addReusableInvoiceItem(db, item)
+    await addReusableInvoiceItem(db, {
+      ...item,
+      id: ' item-1 ',
+      description: ' Beratung ',
+    })
     await addReusableInvoiceItem(db, {
       ...item,
       id: 'item-2',
@@ -93,6 +97,9 @@ describe('IndexedDB reusable invoice item repository', () => {
       item,
       { ...item, id: 'item-2', currencyCode: 'USD' },
     ])
+    await expect(
+      addReusableInvoiceItem(db, { ...item, id: ' item-1 ' }),
+    ).rejects.toMatchObject({ code: 'collision' })
   })
 
   it('rejects invalid records and ID collisions without changing stored data', async () => {
@@ -128,6 +135,22 @@ describe('IndexedDB reusable invoice item repository', () => {
       return () => undefined
     })
     await expect(listReusableInvoiceItems(db)).rejects.toMatchObject({
+      code: 'invalid',
+    })
+  })
+
+  it('rejects stored IDs that collide after canonicalization', async () => {
+    const db = await open()
+    await db.transaction(['lineItems'], 'readwrite', (tx) => {
+      const store = tx.objectStore('lineItems')
+      store.add(item)
+      store.add({ ...item, id: ' item-1 ' })
+      return () => undefined
+    })
+    await expect(listReusableInvoiceItems(db)).rejects.toMatchObject({
+      code: 'invalid',
+    })
+    await expect(addReusableInvoiceItem(db, { ...item, id: 'new-item' })).rejects.toMatchObject({
       code: 'invalid',
     })
   })
