@@ -176,10 +176,17 @@ change it before distributing builds. The dedicated `updater-channel` prerelease
 holds only mutable metadata, so alpha releases work without GitHub's stable-only
 `releases/latest` redirect. All users of this channel receive newer stable or
 prerelease versions; publish versions in increasing order. Publishing replaces
-the metadata only after the signed installer is built and the release exists. A
-failed channel upload leaves the preceding release advertised; rerun or repair
-the asset after investigating. Do not delete the channel release or manually
-replace its asset without checking the installer signature and version.
+the metadata only after the signed installer is built and the release exists.
+CI stages the verified installer under a predictable release filename and
+creates a draft, verifies that GitHub's uploaded installer has the verified
+local installer's digest and size, then publishes and checks the published asset
+again. The channel uses GitHub's actual asset URL, including any filename
+normalization. A failure before publication can leave a draft release; a failure
+after publication but before channel upload leaves the preceding channel
+metadata unchanged. Channel upload uses `--clobber`; an upload failure can leave
+the channel asset unavailable. Inspect the release and repair or remove the
+draft before retrying. Do not replace channel metadata without checking the
+installer signature, version, and published URL.
 
 The public key is embedded at build time. Changing or losing the private key
 prevents existing clients from accepting future updates; key rotation requires a
