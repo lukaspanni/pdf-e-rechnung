@@ -1,7 +1,10 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Plus, Settings2, Trash2 } from 'lucide-react'
 import { UnitCodeControl } from './unit-code-control'
 import { LocalDraftSettings } from './local-draft-settings'
+import { SettingsSidebar } from './settings-sidebar'
+import { SettingsHelp } from './settings-help'
+import type { SettingsCategory } from './settings-sidebar'
 import type {
   ExtractionSettings,
   ExtractionSettingsInput,
@@ -30,6 +33,7 @@ type SettingsDialogProps = {
   onSave: (settings: ExtractionSettings) => void
   onBeginEdit?: () => void
   showPdfaValidationSetting?: boolean
+  onRestartOnboarding?: () => void
 }
 
 const formatVatInput = (basisPoints: number) =>
@@ -43,8 +47,13 @@ export function SettingsDialog({
   onSave,
   onBeginEdit,
   showPdfaValidationSetting = true,
+  onRestartOnboarding,
 }: SettingsDialogProps) {
   const [open, setOpen] = useState(false)
+  const restartPending = useRef(false)
+  const [category, setCategory] = useState<SettingsCategory>('export')
+  const activeCategory =
+    category === 'export' && !showPdfaValidationSetting ? 'patterns' : category
   const [patterns, setPatterns] = useState(settings.invoiceNumberPatterns)
   const [profile, setProfile] = useState<SellerProfile>(
     settings.sellerProfile ?? {},
@@ -89,6 +98,7 @@ export function SettingsDialog({
       vatRateBasisPoints: vatText ? Math.round(Number(vatText) * 100) : null,
     }
     onSave({
+      ...settings,
       invoiceNumberPatterns: patterns
         .map((pattern) => pattern.trim())
         .filter(Boolean),
@@ -107,6 +117,7 @@ export function SettingsDialog({
   function handleOpenChange(nextOpen: boolean) {
     if (nextOpen) {
       onBeginEdit?.()
+      setCategory(showPdfaValidationSetting ? 'export' : 'patterns')
       setPatterns(settings.invoiceNumberPatterns)
       setProfile(settings.sellerProfile ?? {})
       setSkipPdfaValidation(settings.skipPdfaValidation ?? true)
@@ -138,279 +149,343 @@ export function SettingsDialog({
       </DialogTrigger>
       <DialogContent
         aria-describedby="settings-description"
-        className="max-h-[90dvh] overflow-y-auto"
+        className="max-h-[90dvh] w-[min(52rem,calc(100%-2rem))] grid-cols-[minmax(0,1fr)] gap-0 overflow-hidden p-0"
+        onCloseAutoFocus={(event) => {
+          if (restartPending.current) {
+            restartPending.current = false
+            event.preventDefault()
+            onRestartOnboarding?.()
+          }
+        }}
       >
-        <DialogHeader>
+        <DialogHeader className="border-b border-stone-200 px-5 py-4">
           <DialogTitle>Einstellungen</DialogTitle>
           <DialogDescription id="settings-description">
-            Zusätzliche Regex-Muster für Rechnungsnummern. Der erste
-            Regex-Treffer wird als Rechnungsnummer übernommen. Bei einer
-            Erfassungsgruppe wird die erste Gruppe verwendet, sonst der gesamte
-            Treffer.
+            Einstellungen für Erkennung, Rechnung und Export.
           </DialogDescription>
         </DialogHeader>
 
-        {showPdfaValidationSetting && (
-          <section
-            aria-labelledby="pdfa-validation-heading"
-            className="border-b border-stone-200 pb-4"
-          >
-            <h3
-              id="pdfa-validation-heading"
-              className="mb-2 text-sm font-medium"
-            >
-              PDF/A-Prüfung
-            </h3>
-            <div className="flex items-start gap-2">
-              <input
-                id="settings-skip-pdfa-validation"
-                name="settings-skip-pdfa-validation"
-                type="checkbox"
-                className="mt-1 size-4 accent-stone-800"
-                checked={skipPdfaValidation}
-                aria-describedby="settings-pdfa-validation-description"
-                onChange={(event) =>
-                  setSkipPdfaValidation(event.currentTarget.checked)
-                }
-              />
-              <div className="grid gap-1">
-                <label
-                  htmlFor="settings-skip-pdfa-validation"
-                  className="text-sm font-medium"
+        <div className="flex min-h-0 min-w-0 flex-col sm:flex-row">
+          <SettingsSidebar
+            category={activeCategory}
+            onSelect={setCategory}
+            showPdfaValidationSetting={showPdfaValidationSetting}
+            invalid={[
+              ...(errors.some(Boolean) ? ['patterns' as const] : []),
+              ...(!validUnit || !validVat ? ['defaults' as const] : []),
+              ...(Object.keys(profileErrors).length
+                ? ['profile' as const]
+                : []),
+            ]}
+          />
+          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-5">
+            <div hidden={activeCategory !== 'export'}>
+              {showPdfaValidationSetting && (
+                <section
+                  aria-labelledby="pdfa-validation-heading"
+                  className="border-b border-stone-200 pb-4"
                 >
-                  PDF/A-3b-Prüfung beim Export überspringen
-                </label>
-                <p
-                  id="settings-pdfa-validation-description"
-                  className="text-sm text-stone-700"
-                >
-                  Aktiviert (Standard): Die PDF/A-3b-Prüfung läuft nicht. PDF/A-
-                  und ZUGFeRD-Konformität sind damit nicht nachgewiesen; die
-                  Rechnungsdaten- und XML-Prüfungen bleiben aktiv. Deaktiviert:
-                  Die PDF/A-Prüfung wird angefordert. Ist sie nicht verfügbar
-                  oder nicht bestanden, wird kein PDF heruntergeladen.
-                </p>
-              </div>
+                  <h3
+                    id="pdfa-validation-heading"
+                    className="mb-2 text-sm font-medium"
+                  >
+                    PDF/A-Prüfung
+                  </h3>
+                  <div className="flex items-start gap-2">
+                    <input
+                      id="settings-skip-pdfa-validation"
+                      name="settings-skip-pdfa-validation"
+                      type="checkbox"
+                      className="mt-1 size-4 accent-stone-800"
+                      checked={skipPdfaValidation}
+                      aria-describedby="settings-pdfa-validation-description"
+                      onChange={(event) =>
+                        setSkipPdfaValidation(event.currentTarget.checked)
+                      }
+                    />
+                    <div className="grid gap-1">
+                      <label
+                        htmlFor="settings-skip-pdfa-validation"
+                        className="text-sm font-medium"
+                      >
+                        PDF/A-3b-Prüfung beim Export überspringen
+                      </label>
+                      <p
+                        id="settings-pdfa-validation-description"
+                        className="text-sm text-stone-700"
+                      >
+                        Aktiviert (Standard): Die PDF/A-3b-Prüfung läuft nicht.
+                        PDF/A- und ZUGFeRD-Konformität sind damit nicht
+                        nachgewiesen; die Rechnungsdaten- und XML-Prüfungen
+                        bleiben aktiv. Deaktiviert: Die PDF/A-Prüfung wird
+                        angefordert. Ist sie nicht verfügbar oder nicht
+                        bestanden, wird kein PDF heruntergeladen.
+                      </p>
+                    </div>
+                  </div>
+                </section>
+              )}
             </div>
-          </section>
-        )}
 
-        <LocalDraftSettings
-          enabled={localDraftEnabled}
-          onChange={setLocalDraftEnabled}
-        />
+            <div hidden={activeCategory !== 'draft'}>
+              <LocalDraftSettings
+                enabled={localDraftEnabled}
+                onChange={setLocalDraftEnabled}
+              />
+            </div>
 
-        <section aria-labelledby="invoice-number-patterns-heading">
-          <h3
-            id="invoice-number-patterns-heading"
-            className="mb-2 text-sm font-medium"
-          >
-            Rechnungsnummern-Muster
-          </h3>
-          <div className="grid gap-3">
-            {patterns.map((pattern, index) => (
-              <div className="grid gap-1" key={index}>
-                <div className="flex items-start gap-2">
-                  <label
-                    className="sr-only"
-                    htmlFor={`invoice-pattern-${index}`}
-                  >
-                    Regex-Muster {index + 1}
-                  </label>
-                  <Input
-                    id={`invoice-pattern-${index}`}
-                    name={`invoice-pattern-${index}`}
-                    value={pattern}
-                    aria-invalid={Boolean(errors[index])}
-                    aria-describedby={
-                      errors[index]
-                        ? `invoice-pattern-error-${index}`
-                        : undefined
-                    }
-                    placeholder="z. B. \bEW-\d{4}-\d+\b"
-                    onChange={(event) =>
-                      setPatterns((current) =>
-                        current.map((value, valueIndex) =>
-                          valueIndex === index ? event.target.value : value,
-                        ),
-                      )
-                    }
-                  />
+            <div hidden={activeCategory !== 'patterns'}>
+              <section aria-labelledby="invoice-number-patterns-heading">
+                <h3
+                  id="invoice-number-patterns-heading"
+                  className="mb-2 text-sm font-medium"
+                >
+                  Rechnungsnummern-Muster
+                </h3>
+                <p className="mb-3 text-sm text-stone-700">
+                  Zusätzliche Regex-Muster für Rechnungsnummern. Der erste
+                  Regex-Treffer wird übernommen. Bei einer Erfassungsgruppe wird
+                  die erste Gruppe verwendet, sonst der gesamte Treffer.
+                </p>
+                <div className="grid gap-3">
+                  {patterns.map((pattern, index) => (
+                    <div className="grid gap-1" key={index}>
+                      <div className="flex items-start gap-2">
+                        <label
+                          className="sr-only"
+                          htmlFor={`invoice-pattern-${index}`}
+                        >
+                          Regex-Muster {index + 1}
+                        </label>
+                        <Input
+                          id={`invoice-pattern-${index}`}
+                          name={`invoice-pattern-${index}`}
+                          value={pattern}
+                          aria-invalid={Boolean(errors[index])}
+                          aria-describedby={
+                            errors[index]
+                              ? `invoice-pattern-error-${index}`
+                              : undefined
+                          }
+                          placeholder="z. B. \bEW-\d{4}-\d+\b"
+                          onChange={(event) =>
+                            setPatterns((current) =>
+                              current.map((value, valueIndex) =>
+                                valueIndex === index
+                                  ? event.target.value
+                                  : value,
+                              ),
+                            )
+                          }
+                        />
+                        <Button
+                          id={`invoice-pattern-remove-${index}`}
+                          name={`invoice-pattern-remove-${index}`}
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Muster ${index + 1} entfernen`}
+                          onClick={() =>
+                            setPatterns((current) =>
+                              current.filter(
+                                (_, valueIndex) => valueIndex !== index,
+                              ),
+                            )
+                          }
+                        >
+                          <Trash2 aria-hidden="true" />
+                        </Button>
+                      </div>
+                      {errors[index] && (
+                        <p
+                          id={`invoice-pattern-error-${index}`}
+                          className="text-sm text-red-700"
+                          role="alert"
+                        >
+                          {errors[index]}
+                        </p>
+                      )}
+                    </div>
+                  ))}
                   <Button
-                    id={`invoice-pattern-remove-${index}`}
-                    name={`invoice-pattern-remove-${index}`}
+                    id="invoice-pattern-add"
+                    name="invoice-pattern-add"
                     type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Muster ${index + 1} entfernen`}
-                    onClick={() =>
-                      setPatterns((current) =>
-                        current.filter((_, valueIndex) => valueIndex !== index),
-                      )
-                    }
+                    variant="outline"
+                    className="w-fit"
+                    onClick={() => setPatterns((current) => [...current, ''])}
                   >
-                    <Trash2 aria-hidden="true" />
+                    <Plus aria-hidden="true" />
+                    Muster hinzufügen
                   </Button>
                 </div>
-                {errors[index] && (
-                  <p
-                    id={`invoice-pattern-error-${index}`}
-                    className="text-sm text-red-700"
-                    role="alert"
-                  >
-                    {errors[index]}
-                  </p>
-                )}
-              </div>
-            ))}
-            <Button
-              id="invoice-pattern-add"
-              name="invoice-pattern-add"
-              type="button"
-              variant="outline"
-              className="w-fit"
-              onClick={() => setPatterns((current) => [...current, ''])}
-            >
-              <Plus aria-hidden="true" />
-              Muster hinzufügen
-            </Button>
-          </div>
-        </section>
+              </section>
+            </div>
 
-        <section aria-labelledby="line-defaults-heading">
-          <h3 id="line-defaults-heading" className="mb-2 text-sm font-medium">
-            Vorschläge für fehlende Positionsangaben
-          </h3>
-          <p className="mb-3 text-sm text-stone-700">
-            Diese Werte stehen nicht im PDF und müssen für jede Position geprüft
-            werden. Feld leer lassen, um den jeweiligen Vorschlag auszuschalten.
-          </p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="grid gap-1">
-              <label htmlFor="settings-default-unit" className="text-sm">
-                Einheit (Code)
-              </label>
-              <UnitCodeControl
-                id="settings-default-unit"
-                name="settings-default-unit"
-                label="Einheit (Code)"
-                value={unit}
-                invalid={!validUnit}
-                allowNone
-                describedBy={
-                  validUnit ? undefined : 'settings-default-unit-error'
-                }
-                onChange={setUnit}
-              />
-              {!validUnit && (
-                <p
-                  id="settings-default-unit-error"
-                  className="text-sm text-red-700"
-                  role="alert"
+            <div hidden={activeCategory !== 'defaults'}>
+              <section aria-labelledby="line-defaults-heading">
+                <h3
+                  id="line-defaults-heading"
+                  className="mb-2 text-sm font-medium"
                 >
-                  Bitte einen Code mit bis zu drei Buchstaben oder Ziffern
-                  eingeben.
+                  Vorschläge für fehlende Positionsangaben
+                </h3>
+                <p className="mb-3 text-sm text-stone-700">
+                  Diese Werte stehen nicht im PDF und müssen für jede Position
+                  geprüft werden. Feld leer lassen, um den jeweiligen Vorschlag
+                  auszuschalten.
                 </p>
-              )}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="grid gap-1">
+                    <label htmlFor="settings-default-unit" className="text-sm">
+                      Einheit (Code)
+                    </label>
+                    <UnitCodeControl
+                      id="settings-default-unit"
+                      name="settings-default-unit"
+                      label="Einheit (Code)"
+                      value={unit}
+                      invalid={!validUnit}
+                      allowNone
+                      describedBy={
+                        validUnit ? undefined : 'settings-default-unit-error'
+                      }
+                      onChange={setUnit}
+                    />
+                    {!validUnit && (
+                      <p
+                        id="settings-default-unit-error"
+                        className="text-sm text-red-700"
+                        role="alert"
+                      >
+                        Bitte einen Code mit bis zu drei Buchstaben oder Ziffern
+                        eingeben.
+                      </p>
+                    )}
+                  </div>
+                  <div className="grid gap-1">
+                    <label htmlFor="settings-default-vat" className="text-sm">
+                      Umsatzsteuersatz (%)
+                    </label>
+                    <Input
+                      id="settings-default-vat"
+                      name="settings-default-vat"
+                      inputMode="decimal"
+                      value={vat}
+                      aria-invalid={!validVat}
+                      onChange={(event) => setVat(event.target.value)}
+                    />
+                    {!validVat && (
+                      <p className="text-sm text-red-700" role="alert">
+                        Bitte einen Satz von 0 bis 100 mit höchstens zwei
+                        Nachkommastellen eingeben.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </section>
             </div>
-            <div className="grid gap-1">
-              <label htmlFor="settings-default-vat" className="text-sm">
-                Umsatzsteuersatz (%)
-              </label>
-              <Input
-                id="settings-default-vat"
-                name="settings-default-vat"
-                inputMode="decimal"
-                value={vat}
-                aria-invalid={!validVat}
-                onChange={(event) => setVat(event.target.value)}
-              />
-              {!validVat && (
-                <p className="text-sm text-red-700" role="alert">
-                  Bitte einen Satz von 0 bis 100 mit höchstens zwei
-                  Nachkommastellen eingeben.
+
+            <div hidden={activeCategory !== 'profile'}>
+              <section aria-labelledby="seller-profile-heading">
+                <h3
+                  id="seller-profile-heading"
+                  className="mb-2 text-sm font-medium"
+                >
+                  Rechnungssteller und Zahlungskonto
+                </h3>
+                <p className="mb-3 text-sm text-stone-700">
+                  Optional. Die Angaben werden unverschlüsselt in diesem Browser
+                  bzw. Desktop-Webview gespeichert und sind für andere Nutzer
+                  dieses Browserprofils zugänglich. Sie werden nicht
+                  synchronisiert und können entfernt werden; Browserdaten
+                  löschen oder privates Surfen kann sie entfernen. Beim
+                  Erstellen werden die geprüfte Rechnung und PDF an den
+                  konfigurierten, möglicherweise entfernten Dienst gesendet; das
+                  Profil wird nicht separat übertragen. Formatprüfung bestätigt
+                  kein Kontoeigentum.
                 </p>
-              )}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {(
+                    [
+                      ['name', 'Name'],
+                      ['street', 'Straße'],
+                      ['postalCode', 'PLZ'],
+                      ['city', 'Ort'],
+                      ['countryCode', 'Land (Ländercode)'],
+                      ['vatId', 'USt-IdNr.'],
+                      ['iban', 'IBAN'],
+                      ['bic', 'BIC'],
+                    ] satisfies Array<[keyof SellerProfile, string]>
+                  ).map(([key, label]) => (
+                    <div className="grid gap-1" key={key}>
+                      <label
+                        htmlFor={`settings-profile-${key}`}
+                        className="text-sm"
+                      >
+                        {label}
+                      </label>
+                      <Input
+                        id={`settings-profile-${key}`}
+                        name={`settings-profile-${key}`}
+                        value={profile[key] ?? ''}
+                        aria-invalid={Boolean(profileErrors[key])}
+                        aria-describedby={
+                          profileErrors[key]
+                            ? `settings-profile-${key}-error`
+                            : undefined
+                        }
+                        onChange={(event) =>
+                          setProfile((current) => ({
+                            ...current,
+                            [key]: event.target.value,
+                          }))
+                        }
+                      />
+                      {profileErrors[key] && (
+                        <p
+                          id={`settings-profile-${key}-error`}
+                          className="text-sm text-red-700"
+                          role="alert"
+                        >
+                          {profileErrors[key]}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <Button
+                  id="settings-profile-clear"
+                  name="settings-profile-clear"
+                  type="button"
+                  variant="outline"
+                  className="mt-3"
+                  onClick={() => setProfile({})}
+                >
+                  Profil leeren
+                </Button>
+                <p className="mt-1 text-xs text-stone-600">
+                  Zum Entfernen der gespeicherten Angaben anschließend
+                  speichern.
+                </p>
+              </section>
             </div>
+            <SettingsHelp
+              hidden={activeCategory !== 'help'}
+              onRestart={() => {
+                restartPending.current = true
+                setOpen(false)
+              }}
+            />
           </div>
-        </section>
+        </div>
 
-        <section aria-labelledby="seller-profile-heading">
-          <h3 id="seller-profile-heading" className="mb-2 text-sm font-medium">
-            Rechnungssteller und Zahlungskonto
-          </h3>
-          <p className="mb-3 text-sm text-stone-700">
-            Optional. Die Angaben werden unverschlüsselt in diesem Browser bzw.
-            Desktop-Webview gespeichert und sind für andere Nutzer dieses
-            Browserprofils zugänglich. Sie werden nicht synchronisiert und
-            können entfernt werden; Browserdaten löschen oder privates Surfen
-            kann sie entfernen. Beim Erstellen werden die geprüfte Rechnung und
-            PDF an den konfigurierten, möglicherweise entfernten Dienst
-            gesendet; das Profil wird nicht separat übertragen. Formatprüfung
-            bestätigt kein Kontoeigentum.
-          </p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {(
-              [
-                ['name', 'Name'],
-                ['street', 'Straße'],
-                ['postalCode', 'PLZ'],
-                ['city', 'Ort'],
-                ['countryCode', 'Land (Ländercode)'],
-                ['vatId', 'USt-IdNr.'],
-                ['iban', 'IBAN'],
-                ['bic', 'BIC'],
-              ] satisfies Array<[keyof SellerProfile, string]>
-            ).map(([key, label]) => (
-              <div className="grid gap-1" key={key}>
-                <label htmlFor={`settings-profile-${key}`} className="text-sm">
-                  {label}
-                </label>
-                <Input
-                  id={`settings-profile-${key}`}
-                  name={`settings-profile-${key}`}
-                  value={profile[key] ?? ''}
-                  aria-invalid={Boolean(profileErrors[key])}
-                  aria-describedby={
-                    profileErrors[key]
-                      ? `settings-profile-${key}-error`
-                      : undefined
-                  }
-                  onChange={(event) =>
-                    setProfile((current) => ({
-                      ...current,
-                      [key]: event.target.value,
-                    }))
-                  }
-                />
-                {profileErrors[key] && (
-                  <p
-                    id={`settings-profile-${key}-error`}
-                    className="text-sm text-red-700"
-                    role="alert"
-                  >
-                    {profileErrors[key]}
-                  </p>
-                )}
-              </div>
-            ))}
-          </div>
-          <Button
-            id="settings-profile-clear"
-            name="settings-profile-clear"
-            type="button"
-            variant="outline"
-            className="mt-3"
-            onClick={() => setProfile({})}
-          >
-            Profil leeren
-          </Button>
-          <p className="mt-1 text-xs text-stone-600">
-            Zum Entfernen der gespeicherten Angaben anschließend speichern.
-          </p>
-        </section>
-
-        <DialogFooter>
+        <DialogFooter className="border-t border-stone-200 px-5 py-4">
+          {!canSave && (
+            <p role="status" className="mr-auto text-sm text-red-700">
+              Bitte Eingabefehler in den markierten Kategorien korrigieren.
+            </p>
+          )}
           <Button
             id="settings-cancel"
             name="settings-cancel"

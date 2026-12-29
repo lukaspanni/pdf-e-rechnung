@@ -118,6 +118,7 @@ describe('Home', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    await user.click(screen.getByRole('button', { name: 'Lokale Entwürfe' }))
     expect(screen.getByLabelText('Lokale Entwürfe verwenden')).not.toBeChecked()
   })
   it('cancels a queued opt-in if the workspace unmounts', async () => {
@@ -134,6 +135,7 @@ describe('Home', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    await user.click(screen.getByRole('button', { name: 'Lokale Entwürfe' }))
     await user.click(screen.getByLabelText('Lokale Entwürfe verwenden'))
     await user.click(
       within(screen.getByRole('dialog')).getByRole('button', {
@@ -207,6 +209,7 @@ describe('Home', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    await user.click(screen.getByRole('button', { name: 'Lokale Entwürfe' }))
     await user.click(screen.getByLabelText('Lokale Entwürfe verwenden'))
     saveExtractionSettings({
       invoiceNumberPatterns: [],
@@ -239,6 +242,7 @@ describe('Home', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    await user.click(screen.getByRole('button', { name: 'Lokale Entwürfe' }))
     await user.click(screen.getByLabelText('Lokale Entwürfe verwenden'))
     const original = localStorage.getItem
     const spy = vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
@@ -268,6 +272,7 @@ describe('Home', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    await user.click(screen.getByRole('button', { name: 'Lokale Entwürfe' }))
     await user.click(screen.getByLabelText('Lokale Entwürfe verwenden'))
     vi.spyOn(localStorage, 'getItem').mockImplementationOnce(() => {
       throw new Error('temporary failure')
@@ -292,6 +297,7 @@ describe('Home', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    await user.click(screen.getByRole('button', { name: 'Lokale Entwürfe' }))
     expect(screen.getByLabelText('Lokale Entwürfe verwenden')).toBeChecked()
     saveExtractionSettings({
       invoiceNumberPatterns: [],
@@ -306,6 +312,7 @@ describe('Home', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    await user.click(screen.getByRole('button', { name: 'Lokale Entwürfe' }))
     expect(screen.getByLabelText('Lokale Entwürfe verwenden')).not.toBeChecked()
   })
 
@@ -395,6 +402,7 @@ describe('Home', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    await user.click(screen.getByRole('button', { name: 'Rechnungssteller' }))
     const dialog = screen.getByRole('dialog')
     expect(
       within(dialog).getByText(/Das Profil wird nicht separat übertragen/i),
@@ -451,6 +459,7 @@ describe('Home', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    await user.click(screen.getByRole('button', { name: 'Rechnungssteller' }))
     const dialog = screen.getByRole('dialog')
     fireEvent.change(within(dialog).getByLabelText('Name'), {
       target: { value: 'Neues Profil GmbH' },
@@ -479,6 +488,7 @@ describe('Home', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    await user.click(screen.getByRole('button', { name: 'Rechnungssteller' }))
     let dialog = screen.getByRole('dialog')
     fireEvent.change(within(dialog).getByLabelText('Name'), {
       target: { value: 'Cancel GmbH' },
@@ -488,6 +498,7 @@ describe('Home', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    await user.click(screen.getByRole('button', { name: 'Rechnungssteller' }))
     dialog = screen.getByRole('dialog')
     expect(within(dialog).getByLabelText('Name')).toHaveValue('')
     fireEvent.change(within(dialog).getByLabelText('Name'), {
@@ -506,6 +517,7 @@ describe('Home', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    await user.click(screen.getByRole('button', { name: 'Rechnungssteller' }))
     dialog = screen.getByRole('dialog')
     await user.click(
       within(dialog).getByRole('button', { name: 'Profil leeren' }),
@@ -534,6 +546,7 @@ describe('Home', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    await user.click(screen.getByRole('button', { name: 'Rechnungssteller' }))
     const dialog = screen.getByRole('dialog')
     fireEvent.change(within(dialog).getByLabelText('Name'), {
       target: { value: 'Fiktiv GmbH' },
@@ -1013,6 +1026,7 @@ describe('Home', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    await user.click(screen.getByRole('button', { name: 'Rechnungsnummern' }))
     const dialog = screen.getByRole('dialog')
     await user.click(
       within(dialog).getByRole('button', { name: 'Muster hinzufügen' }),
@@ -1144,6 +1158,7 @@ describe('Home', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    await user.click(screen.getByRole('button', { name: 'Rechnungsnummern' }))
     await user.click(screen.getByRole('button', { name: 'Muster hinzufügen' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Regex-Muster 1' }), {
       target: { value: String.raw`\b(EW-\d{4}-\d{3})\b` },
@@ -1175,6 +1190,7 @@ describe('Home', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    await user.click(screen.getByRole('button', { name: 'Rechnungsnummern' }))
     await user.click(screen.getByRole('button', { name: 'Muster hinzufügen' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Regex-Muster 1' }), {
       target: { value: '[' },

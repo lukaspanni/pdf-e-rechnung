@@ -19,6 +19,60 @@ afterEach(() => {
 })
 
 describe('SettingsDialog', () => {
+  it('retains edits across categories, blocks invalid saves, and discards on cancel', async () => {
+    const user = userEvent.setup()
+    const onSave = vi.fn()
+    render(
+      <SettingsDialog
+        settings={{ invoiceNumberPatterns: [] }}
+        onSave={onSave}
+      />,
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Rechnungsnummern' }))
+    await user.click(screen.getByRole('button', { name: 'Muster hinzufügen' }))
+    fireEvent.change(screen.getByLabelText('Regex-Muster 1'), {
+      target: { value: '[' },
+    })
+    await user.click(
+      screen.getByRole('button', { name: 'Positionsvorschläge' }),
+    )
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: /Rechnungsnummern/ }))
+    expect(screen.getByLabelText('Regex-Muster 1')).toHaveValue('[')
+    await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Rechnungsnummern' }))
+    expect(screen.queryByLabelText('Regex-Muster 1')).not.toBeInTheDocument()
+    expect(onSave).not.toHaveBeenCalled()
+  })
+
+  it('closes settings and requests the introduction without saving', async () => {
+    const user = userEvent.setup()
+    const onSave = vi.fn()
+    const onRestartOnboarding = vi.fn()
+    render(
+      <SettingsDialog
+        settings={{ invoiceNumberPatterns: [] }}
+        onSave={onSave}
+        onRestartOnboarding={onRestartOnboarding}
+      />,
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Hilfe' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Einführung erneut starten' }),
+    )
+    await vi.waitFor(() => expect(onRestartOnboarding).toHaveBeenCalledOnce())
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(onSave).not.toHaveBeenCalled()
+  })
   it('offers opt-in only on save and does not erase a draft when disabled', async () => {
     const onSave = vi.fn()
     const user = userEvent.setup()
@@ -33,6 +87,7 @@ describe('SettingsDialog', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    await user.click(screen.getByRole('button', { name: 'Lokale Entwürfe' }))
     const consent = screen.getByRole('checkbox', {
       name: 'Lokale Entwürfe verwenden',
     })
@@ -41,6 +96,9 @@ describe('SettingsDialog', () => {
       screen.getByText(/Deaktivieren löscht vorhandene Entwürfe nicht/),
     ).toBeInTheDocument()
     await user.click(consent)
+    await user.click(screen.getByRole('button', { name: 'Rechnungsnummern' }))
+    await user.click(screen.getByRole('button', { name: 'Lokale Entwürfe' }))
+    expect(consent).toBeChecked()
     expect(onSave).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
     expect(onSave).toHaveBeenCalledWith(
@@ -74,6 +132,7 @@ describe('SettingsDialog', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    await user.click(screen.getByRole('button', { name: 'Lokale Entwürfe' }))
     await user.click(
       screen.getByRole('button', { name: 'Lokalen Entwurf löschen' }),
     )
@@ -99,6 +158,7 @@ describe('SettingsDialog', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    await user.click(screen.getByRole('button', { name: 'Lokale Entwürfe' }))
     const discard = screen.getByRole('button', {
       name: 'Lokalen Entwurf löschen',
     })
@@ -197,6 +257,7 @@ describe('SettingsDialog', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    fireEvent.click(screen.getByRole('button', { name: 'Positionsvorschläge' }))
     const unit = screen.getByLabelText('Einheit (Code)')
     expect(unit).toHaveValue('C62')
     expect(
@@ -248,6 +309,7 @@ describe('SettingsDialog', () => {
     fireEvent.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    fireEvent.click(screen.getByRole('button', { name: 'Positionsvorschläge' }))
 
     expect(screen.getByLabelText('Einheit (Code) – eigener Code')).toHaveValue(
       'ZZZ',
@@ -276,6 +338,7 @@ describe('SettingsDialog', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    fireEvent.click(screen.getByRole('button', { name: 'Positionsvorschläge' }))
     const custom = screen.getByLabelText('Einheit (Code) – eigener Code')
     await user.clear(custom)
     expect(custom).toBeInTheDocument()
@@ -302,6 +365,7 @@ describe('SettingsDialog', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    fireEvent.click(screen.getByRole('button', { name: 'Positionsvorschläge' }))
     const unit = screen.getByLabelText('Einheit (Code)')
     await user.selectOptions(unit, '__custom_unit_code__')
     const custom = screen.getByLabelText('Einheit (Code) – eigener Code')
@@ -334,6 +398,7 @@ describe('SettingsDialog', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    fireEvent.click(screen.getByRole('button', { name: 'Positionsvorschläge' }))
     await user.selectOptions(
       screen.getByLabelText('Einheit (Code)'),
       '__no_standard_unit__',
@@ -365,6 +430,7 @@ describe('SettingsDialog', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    fireEvent.click(screen.getByRole('button', { name: 'Positionsvorschläge' }))
     const vat = screen.getByLabelText('Umsatzsteuersatz (%)')
     expect(vat).toHaveValue('7,05')
     await user.clear(vat)
@@ -393,6 +459,7 @@ describe('SettingsDialog', () => {
     await user.click(
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
+    fireEvent.click(screen.getByRole('button', { name: 'Positionsvorschläge' }))
     const unit = screen.getByLabelText('Einheit (Code)')
     expect(unit).toHaveValue('H87')
     expect(unit).toHaveClass('h-8')
