@@ -33,6 +33,7 @@ export const defaultLineItemHeaderProfiles: ReadonlyArray<LineItemHeaderProfile>
           'g-preis',
           'gesamtpreis',
           'positionsbetrag',
+          'positionssumme',
           'betrag',
           'gesamt',
         ],

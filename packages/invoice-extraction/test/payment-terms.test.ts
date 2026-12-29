@@ -303,4 +303,70 @@ describe('payment terms extraction', () => {
 
     expect(result.candidates.paymentTerms).toEqual([])
   })
+
+  it('prefers labelled terms over an earlier unrelated date and preserves evidence', async () => {
+    const items = [
+      { id: 'date', text: 'Lieferung fällig am 31.01.2026', y: 120 },
+      { id: 'terms', text: 'Zahlungsbedingungen: 30 Tage netto', y: 80 },
+    ]
+    for (const order of [items, [...items].reverse()]) {
+      const result = await runInvoiceExtraction(model(order))
+      expect(result.draft.payment.terms).toMatchObject({
+        value: '30 Tage netto',
+        source: {
+          sourceItemIds: ['terms'],
+          sourceText: 'Zahlungsbedingungen: 30 Tage netto',
+          provenance: { pluginId: 'payment-terms', source: 'pdf-text' },
+        },
+      })
+      expect(
+        result.candidates.paymentTerms.map((entry) => entry.value),
+      ).not.toContain('Lieferung fällig am 31.01.2026')
+    }
+  })
+
+  it('prefers payment terms to a generic absolute deadline while retaining the date candidate', async () => {
+    const result = await runInvoiceExtraction(
+      model([
+        { id: 'date', text: 'fällig am 31.01.2026', y: 120 },
+        { id: 'terms', text: '30 Tage netto', y: 80 },
+      ]),
+    )
+    expect(result.draft.payment.terms).toMatchObject({
+      value: '30 Tage netto',
+      source: { sourceItemIds: ['terms'] },
+    })
+    expect(
+      result.candidates.paymentTerms.map((entry) => entry.value),
+    ).toContain('fällig am 31.01.2026')
+  })
+
+  it('prefers explicit labelled terms over a generic absolute deadline', async () => {
+    const result = await runInvoiceExtraction(
+      model([
+        { id: 'date', text: 'fällig am 31.01.2026', y: 120 },
+        { id: 'terms', text: 'Payment terms: Net 14', y: 80 },
+      ]),
+    )
+    expect(result.draft.payment.terms).toMatchObject({
+      value: 'Net 14',
+      source: { sourceItemIds: ['terms'] },
+    })
+    expect(
+      result.candidates.paymentTerms.map((entry) => entry.value),
+    ).toContain('fällig am 31.01.2026')
+  })
+
+  it('does not extract an unrelated delivery deadline even without geometry', async () => {
+    const result = await runInvoiceExtraction({
+      pages: [
+        {
+          number: 1,
+          textItems: [{ id: 'date', text: 'Lieferung fällig am 31.01.2026' }],
+        },
+      ],
+    })
+    expect(result.candidates.paymentTerms).toEqual([])
+    expect(result.draft.payment.terms.status).toBe('missing')
+  })
 })
