@@ -1,10 +1,11 @@
 # Browser database
 
 `database.ts` owns the native IndexedDB name, version and ordered schema
-upgrades. Version 1 creates only `metadata` and `recipients`; no invoice
-archive or invoice schema is implemented. Add future object stores or indexes in
-an `oldVersion`-guarded upgrade, increment the version, and test upgrades from
-each supported version without deleting existing stores.
+upgrades. Version 1 creates `metadata` and `recipients`; version 2 adds
+`lineItems` without rewriting or deleting existing records. No invoice archive
+or invoice schema is implemented. Add future object stores or indexes in an
+`oldVersion`-guarded upgrade, increment the version, and test upgrades from each
+supported version without deleting existing stores.
 
 `openAppDatabase()` returns a closable connection. `transaction(stores, mode,
 work)` queues native IndexedDB requests synchronously and resolves only after
@@ -31,6 +32,14 @@ IndexedDB and localStorage cannot be synchronized atomically: a write immediatel
 after that check is reported on the next storage event or focus refresh. Deleting
 a recipient does not delete the retained legacy copy. Previous versions' migration
 metadata is left untouched but does not trigger an automatic import.
+
+`invoice-item-repository.ts` stores reusable invoice-line templates separately
+from drafts and exported invoices. Values use the invoice model's net unit-price
+minor units, ISO currency code, unit code, optional price-basis quantity and VAT
+rate in basis points. It does not store invoice-specific VAT categories,
+exemption reasons, quantities, review evidence or totals. Duplicate descriptions
+are allowed; IDs are the only uniqueness rule. Applying a stored item to a draft
+is a future UI concern and must still require review.
 
 Tabs receive content-free BroadcastChannel refresh hints after commits; focus
 also refreshes when notifications are unavailable. A failed operation switches

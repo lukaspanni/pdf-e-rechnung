@@ -115,7 +115,7 @@ describe('IndexedDB recipient repository', () => {
     const listener = vi.fn()
     const db = await openAppDatabase({ onVersionChange: listener })
     databases.push(db)
-    const upgrade = indexedDB.open('pdf-e-rechnung', 2)
+    const upgrade = indexedDB.open('pdf-e-rechnung', 3)
     await new Promise<void>((resolve, reject) => {
       upgrade.onsuccess = () => {
         upgrade.result.close()

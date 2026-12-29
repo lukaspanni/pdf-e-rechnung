@@ -1,8 +1,8 @@
 /** The application owns this version. Add ordered, non-destructive upgrades here;
  * feature modules own their records and validate every value read from storage. */
 export const databaseName = 'pdf-e-rechnung'
-export const databaseVersion = 1
-export type DatabaseStore = 'metadata' | 'recipients'
+export const databaseVersion = 2
+export type DatabaseStore = 'metadata' | 'recipients' | 'lineItems'
 export type DatabaseErrorCode =
   'unavailable' | 'blocked' | 'version-changed' | 'quota' | 'aborted'
 
@@ -44,6 +44,8 @@ export function openAppDatabase(
         db.createObjectStore('metadata')
         db.createObjectStore('recipients', { keyPath: 'id' })
       }
+      if (event.oldVersion < 2)
+        db.createObjectStore('lineItems', { keyPath: 'id' })
     }
     request.onblocked = () => {
       if (!finished) {
