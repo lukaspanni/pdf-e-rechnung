@@ -23,7 +23,7 @@ const steps: [Step, ...Array<Step>] = [
     title: 'Willkommen bei PDF E-Rechnung',
     body: 'Diese kurze Einführung zeigt den Weg von einer bestehenden PDF-Rechnung zur Datei mit strukturierten Rechnungsdaten. Sie können sie jederzeit überspringen oder über „Einführung“ erneut öffnen.',
     detail:
-      'Wichtig: Diese Version ist noch nicht für echte Rechnungen freigegeben. Die automatische Erkennung fälliger Beträge ist unvollständig.',
+      'Vorschläge können Fehler enthalten oder Angaben übersehen. Vergleichen Sie insbesondere den fälligen Betrag mit der Originalrechnung.',
   },
   {
     title: 'Was ist eine E-Rechnung?',

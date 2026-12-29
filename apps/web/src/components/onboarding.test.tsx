@@ -21,6 +21,12 @@ describe('Einführung', () => {
     const user = userEvent.setup()
     const view = render(<Onboarding />)
     expect(screen.getByRole('dialog')).toHaveTextContent('Schritt 1 von 5')
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'Vergleichen Sie insbesondere den fälligen Betrag mit der Originalrechnung',
+    )
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(
+      'nicht für echte Rechnungen freigegeben',
+    )
     await user.click(screen.getByRole('button', { name: 'Weiter' }))
     expect(screen.getByRole('link')).toHaveAttribute(
       'href',
@@ -30,6 +36,9 @@ describe('Einführung', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('Schritt 1 von 5')
     for (let i = 0; i < 4; i++) {
       await user.click(screen.getByRole('button', { name: 'Weiter' }))
+      expect(screen.getByRole('dialog')).not.toHaveTextContent(
+        'nicht für echte Rechnungen freigegeben',
+      )
     }
     expect(screen.getByRole('dialog')).toHaveTextContent('PDF/A-Prüfung')
     await user.click(screen.getByRole('button', { name: 'Fertig' }))
