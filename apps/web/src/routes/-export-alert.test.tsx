@@ -431,3 +431,4 @@ describe('export alerts in the route', () => {
     expect(screen.queryByText('stale private failure')).not.toBeInTheDocument()
   })
 })
+vi.mock('@/components/onboarding', () => ({ Onboarding: () => null }))

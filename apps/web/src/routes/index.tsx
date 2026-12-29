@@ -23,6 +23,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { validatePdfFile } from '@/lib/pdf'
 import { SettingsDialog } from '@/components/settings-dialog'
+import { Onboarding } from '@/components/onboarding'
 import {
   applyInvoiceDefaults,
   localCalendarDate,
@@ -260,6 +261,7 @@ export function Home({
         <div className="flex h-12 items-center justify-between px-4">
           <h1 className="text-base font-semibold">PDF E-Rechnung</h1>
           <div className="flex items-center gap-2">
+            <Onboarding />
             <SettingsDialog
               settings={settings}
               onSave={updateSettings}

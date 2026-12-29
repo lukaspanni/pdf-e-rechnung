@@ -336,3 +336,4 @@ describe('payment edits during extraction', () => {
     ).not.toBeInTheDocument()
   })
 })
+vi.mock('@/components/onboarding', () => ({ Onboarding: () => null }))
