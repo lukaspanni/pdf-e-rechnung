@@ -17,7 +17,7 @@ import {
 import { buildReviewQueue } from './review'
 import type { InvoiceDraft } from '@app/invoice-core'
 
-const settings = { invoiceNumberPatterns: [] }
+const settings = { invoiceNumberPatterns: [], localDraftEnabled: false }
 const source = { page: 1, sourceText: 'printed', sourceItemIds: ['1'] }
 const makeDraft = (): InvoiceDraft => ({
   ...createInvoiceDraft(),
@@ -346,6 +346,7 @@ describe('invoice suggestions', () => {
     const initial = applyInvoiceDefaults(makeDraft(), settings, '2026-01-01')
     const changed = {
       invoiceNumberPatterns: [],
+      localDraftEnabled: false,
       lineDefaults: { unitCode: 'KGM', vatRateBasisPoints: 700 },
     }
     const updated = applyInvoiceDefaults(initial, changed, '2026-01-02')
@@ -360,6 +361,7 @@ describe('invoice suggestions', () => {
     }
     const disabled = {
       invoiceNumberPatterns: [],
+      localDraftEnabled: false,
       lineDefaults: { unitCode: null, vatRateBasisPoints: null },
     }
     const preserved = applyInvoiceDefaults(updated, disabled, '2026-01-02')

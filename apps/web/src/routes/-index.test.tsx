@@ -17,6 +17,12 @@ import { Home } from './index'
 import type { DocumentModel } from '@app/pdf-core'
 import type * as InvoiceExtraction from '@app/invoice-extraction'
 import { Toaster } from '@/components/ui/sonner'
+import {
+  loadExtractionSettingsState,
+  saveCoordinatedSettings,
+  saveExtractionSettings,
+  withSettingsLock,
+} from '@/lib/extraction-settings'
 
 vi.mock('@/components/onboarding', () => ({ Onboarding: () => null }))
 
@@ -76,6 +82,17 @@ vi.mock('@/components/ui/resizable', () => ({
 
 describe('Home', () => {
   beforeEach(() => {
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: (_name: string, callback: () => unknown) =>
+          Promise.resolve().then(callback),
+      },
+    })
+    vi.stubGlobal(
+      'confirm',
+      vi.fn(() => true),
+    )
     viewerCallbacks.loads.length = 0
     viewerCallbacks.errors.length = 0
     const values = new Map<string, string>()
@@ -86,6 +103,250 @@ describe('Home', () => {
     })
   })
   afterEach(() => vi.unstubAllGlobals())
+  it('does not enable drafts in this tab when another tab opts in', async () => {
+    const user = userEvent.setup()
+    render(<Home />)
+    saveExtractionSettings({
+      invoiceNumberPatterns: [],
+      localDraftEnabled: true,
+    })
+    act(() =>
+      window.dispatchEvent(
+        new StorageEvent('storage', { key: 'pdf-e-rechnung.settings.v3' }),
+      ),
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    expect(screen.getByLabelText('Lokale Entwürfe verwenden')).not.toBeChecked()
+  })
+  it('cancels a queued opt-in if the workspace unmounts', async () => {
+    const queued: Array<() => void> = []
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: (_name: string, callback: () => unknown) =>
+          new Promise((resolve) => queued.push(() => resolve(callback()))),
+      },
+    })
+    const user = userEvent.setup()
+    const view = render(<Home />)
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    await user.click(screen.getByLabelText('Lokale Entwürfe verwenden'))
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: 'Speichern',
+      }),
+    )
+    expect(queued).toHaveLength(1)
+    view.unmount()
+    await act(() => {
+      queued[0]?.()
+      return Promise.resolve()
+    })
+    expect(loadExtractionSettingsState().settings.localDraftEnabled).toBe(false)
+  })
+  it('rejects stale dialog settings after a queued seller profile save', async () => {
+    const queued: Array<() => void> = []
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: (_name: string, callback: () => unknown) =>
+          new Promise((resolve) => queued.push(() => resolve(callback()))),
+      },
+    })
+    const user = userEvent.setup()
+    render(<Home />)
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    const sellerSave = withSettingsLock((locked) =>
+      saveCoordinatedSettings(
+        {
+          ...loadExtractionSettingsState().settings,
+          sellerProfile: { name: 'Parallel GmbH' },
+        },
+        locked,
+        false,
+      ),
+    )
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: 'Speichern',
+      }),
+    )
+    expect(queued).toHaveLength(2)
+    await act(async () => {
+      queued[0]?.()
+      await sellerSave
+      queued[1]?.()
+    })
+    expect(loadExtractionSettingsState().settings.sellerProfile).toEqual({
+      name: 'Parallel GmbH',
+    })
+    expect(
+      screen.getByText(/Einstellungen wurden zwischenzeitlich geändert/),
+    ).toBeInTheDocument()
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    expect(
+      within(screen.getByRole('dialog')).getByLabelText('Name'),
+    ).toHaveValue('Parallel GmbH')
+  })
+
+  it('still withdraws consent when the dialog conflicts with a profile update', async () => {
+    saveExtractionSettings({
+      invoiceNumberPatterns: [],
+      localDraftEnabled: true,
+    })
+    const user = userEvent.setup()
+    render(<Home />)
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    await user.click(screen.getByLabelText('Lokale Entwürfe verwenden'))
+    saveExtractionSettings({
+      invoiceNumberPatterns: [],
+      localDraftEnabled: true,
+      sellerProfile: { name: 'Parallel GmbH' },
+    })
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: 'Speichern',
+      }),
+    )
+    await waitFor(() =>
+      expect(loadExtractionSettingsState().settings).toMatchObject({
+        localDraftEnabled: false,
+        sellerProfile: { name: 'Parallel GmbH' },
+      }),
+    )
+    expect(
+      screen.getByText(/Einstellungen wurden zwischenzeitlich geändert/),
+    ).toBeInTheDocument()
+  })
+
+  it('warns specifically when consent withdrawal cannot be read or verified', async () => {
+    saveExtractionSettings({
+      invoiceNumberPatterns: [],
+      localDraftEnabled: true,
+    })
+    const user = userEvent.setup()
+    render(<Home />)
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    await user.click(screen.getByLabelText('Lokale Entwürfe verwenden'))
+    const original = localStorage.getItem
+    const spy = vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
+      throw new Error('inaccessible')
+    })
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: 'Speichern',
+      }),
+    )
+    expect(
+      await screen.findByText(/Widerruf konnte nicht dauerhaft gespeichert/),
+    ).toHaveTextContent('Website-Daten')
+    spy.mockRestore()
+    expect(original('pdf-e-rechnung.settings.v3')).toContain(
+      '"localDraftEnabled":true',
+    )
+  })
+
+  it('recovers withdrawal after a transient settings read failure', async () => {
+    saveExtractionSettings({
+      invoiceNumberPatterns: [],
+      localDraftEnabled: true,
+    })
+    const user = userEvent.setup()
+    render(<Home />)
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    await user.click(screen.getByLabelText('Lokale Entwürfe verwenden'))
+    vi.spyOn(localStorage, 'getItem').mockImplementationOnce(() => {
+      throw new Error('temporary failure')
+    })
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: 'Speichern',
+      }),
+    )
+    expect(
+      await screen.findByText(/Widerruf wurde gespeichert/),
+    ).toBeInTheDocument()
+    expect(loadExtractionSettingsState().settings.localDraftEnabled).toBe(false)
+  })
+  it('updates consent on storage events and closes a stale settings dialog', async () => {
+    const user = userEvent.setup()
+    saveExtractionSettings({
+      invoiceNumberPatterns: [],
+      localDraftEnabled: true,
+    })
+    render(<Home />)
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    expect(screen.getByLabelText('Lokale Entwürfe verwenden')).toBeChecked()
+    saveExtractionSettings({
+      invoiceNumberPatterns: [],
+      localDraftEnabled: false,
+    })
+    act(() =>
+      window.dispatchEvent(
+        new StorageEvent('storage', { key: 'pdf-e-rechnung.settings.v3' }),
+      ),
+    )
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    expect(screen.getByLabelText('Lokale Entwürfe verwenden')).not.toBeChecked()
+  })
+
+  it('does not restore withdrawn consent when a stale dialog saves before the storage event', async () => {
+    const user = userEvent.setup()
+    saveExtractionSettings({
+      invoiceNumberPatterns: [],
+      localDraftEnabled: true,
+    })
+    render(<Home />)
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    saveExtractionSettings({
+      invoiceNumberPatterns: [],
+      localDraftEnabled: false,
+    })
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: 'Speichern',
+      }),
+    )
+    expect(loadExtractionSettingsState().settings.localDraftEnabled).toBe(false)
+  })
+  it('keeps the current review when replacing the PDF is cancelled', async () => {
+    const user = userEvent.setup()
+    render(<Home />)
+    const input = screen.getByLabelText('PDF-Datei')
+    await user.upload(
+      input,
+      new File(['pdf'], 'first.pdf', { type: 'application/pdf' }),
+    )
+    await screen.findByLabelText('Rechnungsnummer')
+    vi.mocked(window.confirm).mockReturnValueOnce(false)
+    await user.upload(
+      input,
+      new File(['pdf'], 'second.pdf', { type: 'application/pdf' }),
+    )
+    expect(screen.getByText('first.pdf')).toBeInTheDocument()
+    expect(window.confirm).toHaveBeenCalledOnce()
+  })
   it('ignores callbacks from an earlier selection of the same File object', async () => {
     const user = userEvent.setup()
     render(<Home />)
@@ -135,7 +396,9 @@ describe('Home', () => {
       screen.getByRole('button', { name: 'Einstellungen öffnen' }),
     )
     const dialog = screen.getByRole('dialog')
-    expect(within(dialog).getByText(/unverschlüsselt/)).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(/Das Profil wird nicht separat übertragen/i),
+    ).toBeInTheDocument()
     fireEvent.change(within(dialog).getByLabelText('Name'), {
       target: { value: 'Fiktiv GmbH' },
     })
@@ -252,6 +515,7 @@ describe('Home', () => {
       JSON.parse(localStorage.getItem('pdf-e-rechnung.settings.v3')!),
     ).toEqual({
       version: 3,
+      localDraftEnabled: false,
       invoiceNumberPatterns: ['INV-\\d+'],
       sellerProfile: {},
       skipPdfaValidation: true,

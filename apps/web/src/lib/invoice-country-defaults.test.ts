@@ -46,7 +46,7 @@ const document = (...pages: Array<Array<DocumentTextItem>>): DocumentModel => ({
   pages: pages.map((textItems, index) => ({ number: index + 1, textItems })),
 })
 
-const settings = { invoiceNumberPatterns: [] }
+const settings = { invoiceNumberPatterns: [], localDraftEnabled: false }
 const countrySource = {
   page: 1,
   sourceText: 'printed country',

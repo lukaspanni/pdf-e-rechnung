@@ -359,12 +359,14 @@ describe('export alerts in the route', () => {
         )
         await user.click(screen.getByRole('button', { name: 'Speichern' }))
       } else {
+        const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
         await user.upload(
           screen.getByLabelText('PDF-Datei'),
           new File([pdf.buffer], 'replacement.pdf', {
             type: 'application/pdf',
           }),
         )
+        expect(confirm).toHaveBeenCalledOnce()
         latestDownload = await screen.findByRole('button', {
           name: 'ZUGFeRD herunterladen',
         })

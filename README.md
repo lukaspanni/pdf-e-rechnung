@@ -109,6 +109,35 @@ fragmented or multi-line layouts and misleading context, and can report false
 positives. Always compare the entire original PDF; detection is not a substitute
 for review.
 
+### Local review drafts
+
+Review work is held in memory unless the user explicitly enables local drafts
+in Settings. When enabled, the application attempts to save changes
+automatically. The browser warns before navigation while a review is open; the desktop
+also asks before a normal window close or update installation. Force quits,
+crashes, and operating-system termination can still lose work.
+
+The single local draft slot contains unencrypted invoice data and PDF-derived
+text, potentially including personal and banking information. It is accessible
+to other scripts running under the same origin and to users with access to the
+browser profile. The PDF itself is not stored. A draft can be deleted in the
+app; drafts older than 30 days are deleted when accessed, not by a background
+timer. Clearing browser data also deletes the draft. The feature requires
+available local storage and Web Locks; failures are reported and do not imply
+that a snapshot was saved. Cross-tab coordination applies only to cooperating
+versions of this application.
+
+To restore, reopen the exact source PDF and explicitly choose recovery after
+extraction finishes. Matching uses a hash of the PDF bytes, not its name, and
+the current extraction is reconciled with the stored evidence. Payment and 0%
+export confirmations must be repeated; other reviewed fields may retain their
+status. Compare all values against the PDF. Hashing detects accidental file
+replacement, not tampering with browser storage. Settings or extraction changes
+may cause additional review items. Only one draft is stored; a draft for a
+different PDF is not overwritten, and conflicts or storage errors prevent saving
+and are reported. Autosave is delayed and can fail; recovery and the warnings
+are safeguards, not a backup or a guarantee against data loss.
+
 For 0% VAT the reviewer must choose and confirm the category and, for exemption
 or reverse charge, its reason. Review does not establish legal correctness.
 

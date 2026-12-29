@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DesktopUpdater } from './desktop-updater'
+import { setReviewOpen } from '@/lib/review-status'
 
 const mocks = vi.hoisted(() => ({
   isTauri: vi.fn(),
@@ -32,6 +33,7 @@ function availableUpdate() {
 describe('desktop updater', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    setReviewOpen(false)
     mocks.isTauri.mockReturnValue(true)
     mocks.onCloseRequested.mockResolvedValue(mocks.unlisten)
     mocks.destroy.mockResolvedValue(undefined)
@@ -104,7 +106,6 @@ describe('desktop updater', () => {
     expect(preventDefault).toHaveBeenCalledTimes(2)
     expect(update.install).toHaveBeenCalledOnce()
     expect(update.install).toHaveBeenCalledWith({ restartAfterInstall: false })
-    expect(mocks.unlisten).toHaveBeenCalledOnce()
   })
 
   it('shows an error when immediate installation fails', async () => {
@@ -119,20 +120,85 @@ describe('desktop updater', () => {
     expect(mocks.relaunch).not.toHaveBeenCalled()
   })
 
-  it('keeps the choice available if registering the close handler fails', async () => {
+  it('disables installation if registering the close handler fails', async () => {
     const update = availableUpdate()
     mocks.check.mockResolvedValue(update)
     mocks.onCloseRequested.mockRejectedValue(new Error('listener failure'))
+    render(<DesktopUpdater />)
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Jetzt installieren' }),
+    ).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Später' })).toBeEnabled()
+    expect(update.install).not.toHaveBeenCalled()
+  })
+
+  it('guards native close without an update and ignores repeated requests', async () => {
+    setReviewOpen(true)
+    mocks.check.mockResolvedValue(null)
+    render(<DesktopUpdater />)
+    await waitFor(() => expect(mocks.onCloseRequested).toHaveBeenCalledOnce())
+    const call = mocks.onCloseRequested.mock.calls[0]
+    if (!call) throw new Error('Close handler was not registered')
+    const handler = call[0]
+    const preventDefault = vi.fn()
+    handler({ preventDefault })
+    handler({ preventDefault })
+    expect(await screen.findByText('Prüfung verlassen?')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Zur Prüfung zurück' }))
+    expect(mocks.destroy).not.toHaveBeenCalled()
+    handler({ preventDefault })
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Trotzdem schließen' }),
+    )
+    await waitFor(() => expect(mocks.destroy).toHaveBeenCalledOnce())
+    expect(preventDefault).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps a deferred update after cancelling close', async () => {
+    const update = availableUpdate()
+    mocks.check.mockResolvedValue(update)
+    setReviewOpen(true)
     render(<DesktopUpdater />)
     fireEvent.click(
       await screen.findByRole('button', {
         name: 'Beim Schließen installieren',
       }),
     )
-    expect(await screen.findByRole('alert')).toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: 'Jetzt installieren' }),
-    ).toBeEnabled()
+    const call = mocks.onCloseRequested.mock.calls[0]
+    if (!call) throw new Error('Close handler was not registered')
+    const handler = call[0]
+    handler({ preventDefault: vi.fn() })
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Zur Prüfung zurück' }),
+    )
     expect(update.install).not.toHaveBeenCalled()
+    handler({ preventDefault: vi.fn() })
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Trotzdem schließen' }),
+    )
+    await waitFor(() => expect(mocks.destroy).toHaveBeenCalledOnce())
+    expect(update.install).toHaveBeenCalledOnce()
+  })
+
+  it('guards immediate installation and allows returning to review', async () => {
+    const update = availableUpdate()
+    mocks.check.mockResolvedValue(update)
+    setReviewOpen(true)
+    render(<DesktopUpdater />)
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Jetzt installieren' }),
+    )
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Zur Prüfung zurück' }),
+    )
+    expect(update.install).not.toHaveBeenCalled()
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Jetzt installieren' }),
+    )
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Trotzdem installieren' }),
+    )
+    await waitFor(() => expect(update.install).toHaveBeenCalledOnce())
   })
 })

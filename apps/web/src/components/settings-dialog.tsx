@@ -1,7 +1,11 @@
 import { useState } from 'react'
 import { Plus, Settings2, Trash2 } from 'lucide-react'
 import { UnitCodeControl } from './unit-code-control'
-import type { ExtractionSettings } from '@/lib/extraction-settings'
+import { LocalDraftSettings } from './local-draft-settings'
+import type {
+  ExtractionSettings,
+  ExtractionSettingsInput,
+} from '@/lib/extraction-settings'
 import type { SellerProfile } from '@app/invoice-core'
 import {
   defaultLineDefaults,
@@ -22,8 +26,9 @@ import {
 import { Input } from '@/components/ui/input'
 
 type SettingsDialogProps = {
-  settings: ExtractionSettings
+  settings: ExtractionSettingsInput
   onSave: (settings: ExtractionSettings) => void
+  onBeginEdit?: () => void
   showPdfaValidationSetting?: boolean
 }
 
@@ -36,6 +41,7 @@ const formatVatInput = (basisPoints: number) =>
 export function SettingsDialog({
   settings,
   onSave,
+  onBeginEdit,
   showPdfaValidationSetting = true,
 }: SettingsDialogProps) {
   const [open, setOpen] = useState(false)
@@ -45,6 +51,9 @@ export function SettingsDialog({
   )
   const [skipPdfaValidation, setSkipPdfaValidation] = useState(
     settings.skipPdfaValidation ?? true,
+  )
+  const [localDraftEnabled, setLocalDraftEnabled] = useState(
+    settings.localDraftEnabled === true,
   )
   const [unit, setUnit] = useState(
     settings.lineDefaults?.unitCode ??
@@ -85,6 +94,7 @@ export function SettingsDialog({
         .filter(Boolean),
       sellerProfile: normalizeSellerProfile(profile),
       skipPdfaValidation,
+      localDraftEnabled,
       ...(settings.lineDefaults ||
       lineDefaults.unitCode !== defaultLineDefaults.unitCode ||
       lineDefaults.vatRateBasisPoints !== defaultLineDefaults.vatRateBasisPoints
@@ -96,9 +106,11 @@ export function SettingsDialog({
 
   function handleOpenChange(nextOpen: boolean) {
     if (nextOpen) {
+      onBeginEdit?.()
       setPatterns(settings.invoiceNumberPatterns)
       setProfile(settings.sellerProfile ?? {})
       setSkipPdfaValidation(settings.skipPdfaValidation ?? true)
+      setLocalDraftEnabled(settings.localDraftEnabled === true)
       const defaults = settings.lineDefaults ?? defaultLineDefaults
       setUnit(defaults.unitCode ?? '')
       setVat(
@@ -182,6 +194,11 @@ export function SettingsDialog({
             </div>
           </section>
         )}
+
+        <LocalDraftSettings
+          enabled={localDraftEnabled}
+          onChange={setLocalDraftEnabled}
+        />
 
         <section aria-labelledby="invoice-number-patterns-heading">
           <h3

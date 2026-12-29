@@ -45,7 +45,7 @@ describe('seller profile suggestions', () => {
       const [draft, setDraft] = useState(() =>
         applyInvoiceDefaults(
           createInvoiceDraft(),
-          { invoiceNumberPatterns: [] },
+          { invoiceNumberPatterns: [], localDraftEnabled: false },
           '2026-01-01',
         ),
       )
@@ -128,7 +128,7 @@ describe('seller profile suggestions', () => {
     const retry = reconcileInvoiceDefaults(
       structuredClone(extracted),
       updated,
-      { invoiceNumberPatterns: [] },
+      { invoiceNumberPatterns: [], localDraftEnabled: false },
       '2026-01-02',
     )
 

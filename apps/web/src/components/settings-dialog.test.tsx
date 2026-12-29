@@ -1,9 +1,130 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SettingsDialog } from './settings-dialog'
+import { LOCAL_DRAFT_KEY } from '@/lib/local-draft'
+
+function stubStorage() {
+  const values = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  })
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 describe('SettingsDialog', () => {
+  it('offers opt-in only on save and does not erase a draft when disabled', async () => {
+    const onSave = vi.fn()
+    const user = userEvent.setup()
+    stubStorage()
+    localStorage.setItem(LOCAL_DRAFT_KEY, 'draft')
+    render(
+      <SettingsDialog
+        settings={{ invoiceNumberPatterns: [] }}
+        onSave={onSave}
+      />,
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    const consent = screen.getByRole('checkbox', {
+      name: 'Lokale Entwürfe verwenden',
+    })
+    expect(consent).not.toBeChecked()
+    expect(
+      screen.getByText(/Deaktivieren löscht vorhandene Entwürfe nicht/),
+    ).toBeInTheDocument()
+    await user.click(consent)
+    expect(onSave).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ localDraftEnabled: true }),
+    )
+    expect(localStorage.getItem(LOCAL_DRAFT_KEY)).toBe('draft')
+    localStorage.removeItem(LOCAL_DRAFT_KEY)
+  })
+
+  it('deletes only after confirmation and preserves a concurrently replaced draft', async () => {
+    const user = userEvent.setup()
+    stubStorage()
+    localStorage.setItem(LOCAL_DRAFT_KEY, 'old')
+    vi.spyOn(window, 'confirm').mockImplementation(() => {
+      localStorage.setItem(LOCAL_DRAFT_KEY, 'new')
+      return true
+    })
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      locks: {
+        request: (_name: string, callback: () => unknown) =>
+          Promise.resolve(callback()),
+      },
+    })
+    render(
+      <SettingsDialog
+        settings={{ invoiceNumberPatterns: [] }}
+        onSave={vi.fn()}
+      />,
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Lokalen Entwurf löschen' }),
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      /hat sich geändert/,
+    )
+    expect(localStorage.getItem(LOCAL_DRAFT_KEY)).toBe('new')
+    localStorage.removeItem(LOCAL_DRAFT_KEY)
+  })
+
+  it('retains the draft on cancellation or missing locks, and deletes on confirmation with locks', async () => {
+    const user = userEvent.setup()
+    stubStorage()
+    localStorage.setItem(LOCAL_DRAFT_KEY, 'draft')
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    vi.stubGlobal('navigator', { ...navigator, locks: undefined })
+    render(
+      <SettingsDialog
+        settings={{ invoiceNumberPatterns: [] }}
+        onSave={vi.fn()}
+      />,
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    const discard = screen.getByRole('button', {
+      name: 'Lokalen Entwurf löschen',
+    })
+    await user.click(discard)
+    expect(localStorage.getItem(LOCAL_DRAFT_KEY)).toBe('draft')
+
+    confirm.mockReturnValue(true)
+    await user.click(discard)
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      /konnte nicht gelöscht werden/,
+    )
+    expect(localStorage.getItem(LOCAL_DRAFT_KEY)).toBe('draft')
+
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      locks: {
+        request: (_name: string, callback: () => unknown) =>
+          Promise.resolve(callback()),
+      },
+    })
+    await user.click(discard)
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Lokaler Entwurf gelöscht.',
+    )
+    expect(localStorage.getItem(LOCAL_DRAFT_KEY)).toBeNull()
+  })
   it('defaults to skipping PDF/A and saves the explicit validation choice', async () => {
     const onSave = vi.fn()
     const user = userEvent.setup()
