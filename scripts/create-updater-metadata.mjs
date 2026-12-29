@@ -65,7 +65,6 @@ export async function createUpdaterMetadata({
   repo,
   publicKey,
   windowsDir = 'windows',
-  macosDir = 'macos',
   verify = verifySignature,
 }) {
   if (!version || !repo || !publicKey)
@@ -75,7 +74,6 @@ export async function createUpdaterMetadata({
   const options = { version, repo, publicKey, verify }
   const platforms = {
     'windows-x86_64': await platform(windowsDir, '-setup.exe', options),
-    'darwin-aarch64': await platform(macosDir, '.app.tar.gz', options),
   }
   return { version, platforms }
 }

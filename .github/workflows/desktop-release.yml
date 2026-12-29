@@ -20,24 +20,7 @@ on:
 jobs:
   build:
     if: github.ref == 'refs/heads/main'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            bundle: nsis
-            artifact: windows-installer
-            path: |
-              apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
-              apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe.sig
-          - os: macos-15
-            bundle: dmg,app
-            artifact: macos-dmg
-            path: |
-              apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg
-              apps/desktop/src-tauri/target/release/bundle/macos/*.app.tar.gz
-              apps/desktop/src-tauri/target/release/bundle/macos/*.app.tar.gz.sig
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     permissions:
       contents: read
     env:
@@ -86,10 +69,10 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           test -n "$TAURI_SIGNING_PRIVATE_KEY"
-          pnpm --filter @app/desktop tauri build --bundles ${{ matrix.bundle }} --config "$RUNNER_TEMP/updater.json"
+          pnpm --filter @app/desktop tauri build --bundles nsis --config "$RUNNER_TEMP/updater.json"
         shell: bash
       - name: Test desktop and bundled PDF/A validator (Windows)
-        if: inputs.include_pdfa && runner.os == 'Windows'
+        if: inputs.include_pdfa
         shell: pwsh
         run: |
           $base = Join-Path $env:GITHUB_WORKSPACE 'apps/desktop/src-tauri/target/release'
@@ -103,20 +86,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Test desktop and bundled PDF/A validator (macOS)
-        if: inputs.include_pdfa && runner.os == 'macOS'
-        shell: bash
-        run: |
-          base="$GITHUB_WORKSPACE/apps/desktop/src-tauri/target/release"
-          export EINVOICE_VERAPDF_JAR="$base/pdfa/verapdf/bin/cli-1.30.4.jar"
-          export EINVOICE_JAVA_EXECUTABLE="$base/pdfa/runtime/bin/java"
-          export DESKTOP_TEST_EXECUTABLE="$base/einvoice-api"
-          export DESKTOP_TEST_RESOURCE_DIR="$base"
-          pnpm exec vitest run apps/api-azure/test/pdfa-integration.test.ts --environment node
-          pnpm exec vitest run apps/api-azure/test/desktop-ipc.test.ts --environment node
-          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
       - name: Test desktop without PDF/A runtime (Windows)
-        if: ${{ !inputs.include_pdfa && runner.os == 'Windows' }}
+        if: ${{ !inputs.include_pdfa }}
         shell: pwsh
         run: |
           $base = Join-Path $env:GITHUB_WORKSPACE 'apps/desktop/src-tauri/target/release'
@@ -129,22 +100,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Test desktop without PDF/A runtime (macOS)
-        if: ${{ !inputs.include_pdfa && runner.os == 'macOS' }}
-        shell: bash
-        run: |
-          base="$GITHUB_WORKSPACE/apps/desktop/src-tauri/target/release"
-          test ! -e "$base/pdfa/runtime/bin/java"
-          test ! -e "$base/pdfa/verapdf/bin/cli-1.30.4.jar"
-          export EINVOICE_PDFA_ENABLED=false
-          export DESKTOP_TEST_EXECUTABLE="$base/einvoice-api"
-          export DESKTOP_TEST_RESOURCE_DIR="$base"
-          pnpm exec vitest run apps/api-azure/test/desktop-ipc.test.ts --environment node
-          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: ${{ matrix.path }}
+          name: windows-installer
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+            apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe.sig
           if-no-files-found: error
 
   publish:
@@ -158,10 +119,6 @@ jobs:
         with:
           name: windows-installer
           path: windows
-      - uses: actions/download-artifact@v4
-        with:
-          name: macos-dmg
-          path: macos
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -181,7 +138,7 @@ jobs:
           args=(--target "$GITHUB_SHA" --title "$tag" --generate-notes)
           version_without_build=${RELEASE_VERSION%%+*}
           if [[ "$version_without_build" == *-* ]]; then args+=(--prerelease); fi
-          mapfile -d '' assets < <(find windows macos -type f -print0)
+          mapfile -d '' assets < <(find windows -type f -print0)
           gh release create "$tag" "${assets[@]}" "${args[@]}"
       - name: Publish updater channel
         env:
