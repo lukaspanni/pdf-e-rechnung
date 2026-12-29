@@ -265,6 +265,9 @@ export function Home({
             <SettingsDialog
               settings={settings}
               onSave={updateSettings}
+              onRestartOnboarding={() =>
+                window.dispatchEvent(new Event('restart-onboarding'))
+              }
               showPdfaValidationSetting={pdfaCapability.kind !== 'disabled'}
             />
           </div>

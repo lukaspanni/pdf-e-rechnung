@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { CircleHelp } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -64,6 +64,15 @@ export function Onboarding() {
   const [step, setStep] = useState(0)
   const [storageProblem, setStorageProblem] = useState(false)
   const current = steps[step] ?? steps[0]
+
+  useEffect(() => {
+    function restart() {
+      setStep(0)
+      setOpen(true)
+    }
+    window.addEventListener('restart-onboarding', restart)
+    return () => window.removeEventListener('restart-onboarding', restart)
+  }, [])
 
   function finish(result: 'completed' | 'skipped') {
     setStorageProblem(!saveOnboarding(result))

@@ -4,6 +4,58 @@ import { describe, expect, it, vi } from 'vitest'
 import { SettingsDialog } from './settings-dialog'
 
 describe('SettingsDialog', () => {
+  it('retains edits across categories, blocks invalid saves, and discards on cancel', async () => {
+    const user = userEvent.setup()
+    const onSave = vi.fn()
+    render(
+      <SettingsDialog
+        settings={{ invoiceNumberPatterns: [] }}
+        onSave={onSave}
+      />,
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Rechnungsnummern' }))
+    await user.click(screen.getByRole('button', { name: 'Muster hinzufügen' }))
+    await user.type(screen.getByLabelText('Regex-Muster 1'), '[')
+    await user.click(
+      screen.getByRole('button', { name: 'Positionsvorschläge' }),
+    )
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Rechnungsnummern' }))
+    expect(screen.getByLabelText('Regex-Muster 1')).toHaveValue('[')
+    await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Rechnungsnummern' }))
+    expect(screen.queryByLabelText('Regex-Muster 1')).not.toBeInTheDocument()
+    expect(onSave).not.toHaveBeenCalled()
+  })
+
+  it('closes settings and requests the introduction without saving', async () => {
+    const user = userEvent.setup()
+    const onSave = vi.fn()
+    const onRestartOnboarding = vi.fn()
+    render(
+      <SettingsDialog
+        settings={{ invoiceNumberPatterns: [] }}
+        onSave={onSave}
+        onRestartOnboarding={onRestartOnboarding}
+      />,
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Einstellungen öffnen' }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Hilfe' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Einführung erneut starten' }),
+    )
+    await vi.waitFor(() => expect(onRestartOnboarding).toHaveBeenCalledOnce())
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(onSave).not.toHaveBeenCalled()
+  })
   it('defaults to skipping PDF/A and saves the explicit validation choice', async () => {
     const onSave = vi.fn()
     const user = userEvent.setup()
