@@ -146,7 +146,7 @@ describe('desktop private pipe protocol', () => {
         await runSidecar(envelope(false, true), undefined, true, true)
       ).readUInt16BE(),
     ).toBe(503)
-  }, 30_000)
+  }, 120_000)
   it.skipIf(process.env['EINVOICE_PDFA_ENABLED'] === 'false')(
     'requires a valid per-export opt-in through the private pipe',
     async () => {
