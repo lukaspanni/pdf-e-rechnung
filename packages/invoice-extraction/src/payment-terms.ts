@@ -17,6 +17,10 @@ const period = /\b\d{1,3}\s+(?:kalender)?tage[n]?\b/i
 const absolute =
   /\b(?:bis(?:\s+zum)?|fällig\s+am|zahlbar\s+am|due\s+(?:by|on)|payable\s+by)\s+(?:\d{1,2}\s*[./]\s*\d{1,2}\s*[./]\s*\d{4}|\d{4}\s*-\s*\d{2}\s*-\s*\d{2})\b/i
 const hasDeadline = (text: string) => period.test(text) || absolute.test(text)
+const unrelatedDateContext =
+  /\b(?:liefer(?:ung|datum|termin)|leistungs(?:datum|zeitraum|termin)|bestell(?:ung|datum|termin)|order\s*(?:date|delivery)|delivery|service\s*(?:date|period))\b/i
+const standaloneNet =
+  /^(?:\d{1,3}\s+(?:kalender)?tage[n]?\s+netto|net(?:to)?\s+\d{1,3}(?:\s+days?)?)[.!]?$/i
 
 function paymentRows(context: ExtractionContext) {
   return context.lines.flatMap((line) => {
@@ -125,7 +129,12 @@ function completeProse(
     prosePattern.lastIndex = 0
     if (
       (!prosePattern.test(row.text) &&
-        !(absolute.test(row.text) && netCondition.test(row.text))) ||
+        !standaloneNet.test(row.text) &&
+        !(
+          absolute.test(row.text) &&
+          netCondition.test(row.text) &&
+          !unrelatedDateContext.test(row.text)
+        )) ||
       discount.test(row.text)
     )
       return []
@@ -225,9 +234,21 @@ function unique(candidates: Array<ExtractedValue<string>>) {
   const found = new Map<string, ExtractedValue<string>>()
   for (const item of candidates) {
     const previous = found.get(item.value)
-    if (!previous || item.certainty === 'high') found.set(item.value, item)
+    if (
+      !previous ||
+      (!previous.label && item.label) ||
+      (Boolean(previous.label) === Boolean(item.label) &&
+        item.certainty === 'high')
+    )
+      found.set(item.value, item)
   }
   return [...found.values()]
+}
+
+function termsPriority(entry: ExtractedValue<string>) {
+  if (entry.label) return 3
+  if (discount.test(entry.value)) return 2
+  return absolute.test(entry.value) ? 0 : 1
 }
 
 const termsValue =
@@ -373,8 +394,11 @@ export function extractPaymentTerms(
   const unboxed = context.pages.flatMap((page) =>
     page.textItems.flatMap((item) =>
       !item.boundingBox &&
-      absolute.test(item.text) &&
-      (discount.test(item.text) || netCondition.test(item.text))
+      (standaloneNet.test(item.text.trim()) ||
+        (absolute.test(item.text) &&
+          (discount.test(item.text) ||
+            (netCondition.test(item.text) &&
+              !unrelatedDateContext.test(item.text)))))
         ? [candidate(item.text.trim(), page.number, item.text, [item])]
         : [],
     ),
@@ -385,15 +409,19 @@ export function extractPaymentTerms(
     ...labelledTerms(context.pages),
     ...lineCandidates,
     ...blockCandidates,
-  ]).filter(
-    (entry) =>
-      !passages.some(
-        (passage) =>
-          passage !== entry &&
-          passage.page === entry.page &&
-          passage.value !== entry.value &&
-          passage.value.includes(entry.value) &&
-          entry.sourceItemIds.some((id) => passage.sourceItemIds.includes(id)),
-      ),
-  )
+  ])
+    .filter(
+      (entry) =>
+        !passages.some(
+          (passage) =>
+            passage !== entry &&
+            passage.page === entry.page &&
+            passage.value !== entry.value &&
+            passage.value.includes(entry.value) &&
+            entry.sourceItemIds.some((id) =>
+              passage.sourceItemIds.includes(id),
+            ),
+        ),
+    )
+    .sort((a, b) => termsPriority(b) - termsPriority(a))
 }

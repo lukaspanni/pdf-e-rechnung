@@ -20,6 +20,45 @@ const run = (
   )
 
 describe('table layout regressions', () => {
+  it('separates right-aligned currency amounts under Positionssumme', async () => {
+    const result = await run([
+      cell('description-header', 'Leistung', 77, 478, 39),
+      cell('quantity-header', 'Menge', 313, 478, 30),
+      cell('price-header', 'Einzelpreis', 378, 478, 51),
+      cell('total-header', 'Positionssumme', 444, 478, 75),
+      cell('description-1', 'Synthetic service', 77, 458, 100),
+      cell('quantity-1', '2', 338, 458, 5),
+      cell('price-1', '€ 120,00', 395, 458, 33),
+      cell('total-1', '€ 240,00', 486, 458, 33),
+      cell('description-2', 'Another service', 77, 437, 100),
+      cell('quantity-2', '3', 338, 437, 5),
+      cell('price-2', '€ 40,00', 400, 437, 28),
+      cell('total-2', '€ 120,00', 486, 437, 33),
+    ])
+    expect(result.candidates.lines.map((line) => line.value)).toEqual([
+      expect.objectContaining({
+        quantity: 2,
+        unitPriceMinor: 12000,
+        netAmountMinor: 24000,
+      }),
+      expect.objectContaining({
+        quantity: 3,
+        unitPriceMinor: 4000,
+        netAmountMinor: 12000,
+      }),
+    ])
+    for (const [index, line] of result.draft!.lines.entries()) {
+      expect(line.unitPriceMinor.source?.sourceItemIds).toEqual([
+        `price-${index + 1}`,
+      ])
+      expect(line.netAmountMinor.source?.sourceItemIds).toEqual([
+        `total-${index + 1}`,
+      ])
+      expect(line.unitPriceMinor.status).not.toBe('confirmed')
+      expect(line.netAmountMinor.status).not.toBe('confirmed')
+    }
+  })
+
   it('reads split custom headers and PE without a position column', async () => {
     const result = await run(
       [
