@@ -4,7 +4,10 @@ import { createFileRoute } from '@tanstack/react-router'
 import { runInvoiceExtraction } from '@app/invoice-extraction'
 import { applySellerProfile, invalidateExportReviews } from '@app/invoice-core'
 import { useInvoiceExport } from './-use-invoice-export'
+import { LocalDraftControls } from './-local-draft-controls'
+import { reconcileRecoveredDraft } from './-reconcile-recovered-draft'
 import { useSellerProfileSave } from './-use-seller-profile-save'
+import { useUnsavedReviewWarning } from './-use-unsaved-review-warning'
 import type { InvoiceDraft } from '@app/invoice-core'
 import type { DocumentModel } from '@app/pdf-core'
 import type { DragEvent } from 'react'
@@ -13,8 +16,12 @@ import type { ExtractionSettings } from '@/lib/extraction-settings'
 import type { EInvoiceGenerator } from '@/lib/einvoice-generator'
 import type { PdfaCapability } from '@/lib/pdfa-capability'
 import {
+  defaultLineDefaults,
   loadExtractionSettingsState,
-  saveExtractionSettings,
+  normalizeSellerProfile,
+  saveCoordinatedSettings,
+  settingsLoadFailure,
+  withSettingsLock,
 } from '@/lib/extraction-settings'
 import { readPdfaCapability } from '@/lib/pdfa-capability'
 import { InvoiceEditor } from '@/components/invoice-editor'
@@ -38,6 +45,15 @@ import {
 
 export const Route = createFileRoute('/')({ component: Home })
 
+function settingsEditSnapshot(settings: ExtractionSettings): string {
+  return JSON.stringify({
+    invoiceNumberPatterns: settings.invoiceNumberPatterns,
+    sellerProfile: normalizeSellerProfile(settings.sellerProfile ?? {}),
+    skipPdfaValidation: settings.skipPdfaValidation ?? true,
+    lineDefaults: settings.lineDefaults ?? defaultLineDefaults,
+  })
+}
+
 export function Home({
   generator = eInvoiceGenerator,
   loadCapability = readPdfaCapability,
@@ -54,6 +70,7 @@ export function Home({
   const [viewerError, setViewerError] = useState(false)
   const [viewerAttempt, setViewerAttempt] = useState(0)
   const [draft, setDraft] = useState<InvoiceDraft | null>(null)
+  useUnsavedReviewWarning(draft !== null)
   const draftRef = useRef(draft)
   draftRef.current = draft
   const [initialSettings] = useState(loadExtractionSettingsState)
@@ -67,6 +84,16 @@ export function Home({
     kind: 'unknown',
   })
   const settingsRef = useRef(settings)
+  const settingsEditBaseline = useRef(settingsEditSnapshot(settings))
+  const consentSaveFailed = useRef(false)
+  const settingsSaveVersion = useRef(0)
+  const settingsMounted = useRef(true)
+  useEffect(() => {
+    settingsMounted.current = true
+    return () => {
+      settingsMounted.current = false
+    }
+  }, [])
   settingsRef.current = settings
   const [loadedDocument, setLoadedDocument] = useState<DocumentModel | null>(
     null,
@@ -77,6 +104,10 @@ export function Home({
   const [narrowWorkspace, setNarrowWorkspace] = useState(false)
   const activeFileRef = useRef<File | null>(null)
   const extractionGeneration = useRef(0)
+  const latestExtraction = useRef<InvoiceDraft | null>(null)
+  const recoveryExtractionGeneration = extractionGeneration.current
+  const recoveryRevision = useRef(0)
+  const currentRecoveryRevision = recoveryRevision.current
   const {
     verifiedInvoice,
     exporting,
@@ -118,6 +149,31 @@ export function Home({
     window.addEventListener('resize', updateLayout)
     return () => window.removeEventListener('resize', updateLayout)
   }, [])
+  useEffect(() => {
+    const syncConsent = (event: StorageEvent) => {
+      if (
+        event.key !== null &&
+        !/^pdf-e-rechnung\.settings\.v[123]$/.test(event.key)
+      )
+        return
+      const persisted = loadExtractionSettingsState()
+      if (persisted.problem || !persisted.settings.localDraftEnabled)
+        settingsSaveVersion.current += 1
+      const enabled =
+        settingsRef.current.localDraftEnabled &&
+        !consentSaveFailed.current &&
+        !persisted.problem &&
+        persisted.settings.localDraftEnabled
+      if (settingsRef.current.localDraftEnabled === enabled) return
+      recoveryRevision.current += 1
+      const next = { ...settingsRef.current, localDraftEnabled: enabled }
+      settingsRef.current = next
+      setSettings(next)
+      if (persisted.problem) setSettingsProblem(persisted.problem)
+    }
+    window.addEventListener('storage', syncConsent)
+    return () => window.removeEventListener('storage', syncConsent)
+  }, [])
   const extractCandidates = useCallback(
     (document: DocumentModel) => {
       if (
@@ -132,6 +188,7 @@ export function Home({
 
   useEffect(() => {
     if (!loadedDocument) return
+    recoveryRevision.current += 1
     const generation = ++extractionGeneration.current
     const isCurrent = () => generation === extractionGeneration.current
     invalidateExport()
@@ -146,6 +203,7 @@ export function Home({
           setExtractionError(true)
         } else if (isCurrent() && result.draft) {
           const extracted = result.draft
+          latestExtraction.current = extracted
           const today = localCalendarDate(new Date())
           setDraft((current) =>
             isCurrent()
@@ -181,35 +239,111 @@ export function Home({
 
   const updateSettings = useCallback(
     (next: ExtractionSettings) => {
+      recoveryRevision.current += 1
       invalidateExport()
-      setSettingsProblem(saveExtractionSettings(next))
       const previous = settingsRef.current
-      const patternsChanged =
-        JSON.stringify(previous.invoiceNumberPatterns) !==
-        JSON.stringify(next.invoiceNumberPatterns)
-      if (patternsChanged) {
-        extractionGeneration.current += 1
-        if (activeFileRef.current) setExtracting(true)
+      const editBaseline = settingsEditBaseline.current
+      const version = ++settingsSaveVersion.current
+      const consentChange =
+        previous.localDraftEnabled !== next.localDraftEnabled
+      if (consentChange && !next.localDraftEnabled) {
+        settingsRef.current = { ...previous, localDraftEnabled: false }
+        setSettings(settingsRef.current)
       }
-      const normalized = {
-        ...next,
-        invoiceNumberPatterns: patternsChanged
-          ? next.invoiceNumberPatterns
-          : previous.invoiceNumberPatterns,
-      }
-      settingsRef.current = normalized
-      setSettings(normalized)
-      const today = localCalendarDate(new Date())
-      setDraft((current) =>
-        current
-          ? invalidateExportReviews(
-              applySellerProfile(
-                applyInvoiceDefaults(current, normalized, today),
-                normalized.sellerProfile ?? {},
-              ),
+      void withSettingsLock((locked) => {
+        if (
+          (!settingsMounted.current ||
+            version !== settingsSaveVersion.current) &&
+          !(consentChange && !next.localDraftEnabled)
+        )
+          return
+        const persisted = loadExtractionSettingsState()
+        const withdrawal = consentChange && !next.localDraftEnabled
+        if (
+          !persisted.problem &&
+          settingsEditSnapshot(persisted.settings) !== editBaseline
+        ) {
+          const conflict =
+            'Einstellungen wurden zwischenzeitlich geändert. Bitte den Dialog erneut öffnen und die Änderungen überprüfen.'
+          const withdrawalProblem = withdrawal
+            ? saveCoordinatedSettings(
+                { ...persisted.settings, localDraftEnabled: false },
+                locked,
+                true,
+              )
+            : null
+          if (
+            settingsMounted.current &&
+            version === settingsSaveVersion.current
+          ) {
+            consentSaveFailed.current = Boolean(withdrawalProblem)
+            const latest = {
+              ...persisted.settings,
+              localDraftEnabled:
+                !withdrawal &&
+                settingsRef.current.localDraftEnabled &&
+                persisted.settings.localDraftEnabled,
+            }
+            if (
+              JSON.stringify(settingsRef.current.invoiceNumberPatterns) !==
+              JSON.stringify(latest.invoiceNumberPatterns)
+            ) {
+              extractionGeneration.current += 1
+              if (activeFileRef.current) setExtracting(true)
+            }
+            settingsRef.current = latest
+            setSettings(latest)
+            setSettingsProblem(
+              withdrawalProblem ? `${conflict} ${withdrawalProblem}` : conflict,
             )
-          : null,
-      )
+          }
+          return
+        }
+        const localDraftEnabled = consentChange
+          ? next.localDraftEnabled
+          : persisted.settings.localDraftEnabled
+        const candidate = { ...next, localDraftEnabled }
+        const problem =
+          (persisted.problem
+            ? settingsLoadFailure(persisted.problem, withdrawal, locked)
+            : null) ?? saveCoordinatedSettings(candidate, locked, consentChange)
+        if (!settingsMounted.current || version !== settingsSaveVersion.current)
+          return
+        consentSaveFailed.current = Boolean(problem)
+        setSettingsProblem(problem)
+        const patternsChanged =
+          JSON.stringify(previous.invoiceNumberPatterns) !==
+          JSON.stringify(next.invoiceNumberPatterns)
+        if (patternsChanged) {
+          extractionGeneration.current += 1
+          if (activeFileRef.current) setExtracting(true)
+        }
+        const normalized = {
+          ...candidate,
+          localDraftEnabled:
+            locked &&
+            !problem &&
+            candidate.localDraftEnabled &&
+            (previous.localDraftEnabled ||
+              (consentChange && next.localDraftEnabled)),
+          invoiceNumberPatterns: patternsChanged
+            ? next.invoiceNumberPatterns
+            : previous.invoiceNumberPatterns,
+        }
+        settingsRef.current = normalized
+        setSettings(normalized)
+        const today = localCalendarDate(new Date())
+        setDraft((current) =>
+          current
+            ? invalidateExportReviews(
+                applySellerProfile(
+                  applyInvoiceDefaults(current, normalized, today),
+                  normalized.sellerProfile ?? {},
+                ),
+              )
+            : null,
+        )
+      })
     },
     [invalidateExport],
   )
@@ -225,10 +359,19 @@ export function Home({
 
   function selectFile(candidate: File | undefined) {
     if (!candidate) return
+    if (
+      draftRef.current &&
+      !window.confirm(
+        'Beim Öffnen einer anderen PDF gehen die aktuellen Prüfungen und Änderungen verloren. Fortfahren?',
+      )
+    )
+      return
     invalidateExport()
+    recoveryRevision.current += 1
     activeFileGeneration.current += 1
     setFileGeneration(activeFileGeneration.current)
     extractionGeneration.current += 1
+    latestExtraction.current = null
     activeFileRef.current = null
     const validationError = validatePdfFile(candidate)
     if (validationError) {
@@ -263,8 +406,14 @@ export function Home({
           <div className="flex items-center gap-2">
             <Onboarding />
             <SettingsDialog
+              key={String(settings.localDraftEnabled)}
               settings={settings}
               onSave={updateSettings}
+              onBeginEdit={() => {
+                settingsEditBaseline.current = settingsEditSnapshot(
+                  settingsRef.current,
+                )
+              }}
               showPdfaValidationSetting={pdfaCapability.kind !== 'disabled'}
             />
           </div>
@@ -361,6 +510,38 @@ export function Home({
                 </Button>
               </div>
             </div>
+            <LocalDraftControls
+              key={fileGeneration}
+              enabled={settings.localDraftEnabled}
+              file={file}
+              draft={draft}
+              ready={
+                !extracting &&
+                !extractionError &&
+                !viewerError &&
+                Boolean(loadedDocument)
+              }
+              isCurrent={(snapshot) =>
+                activeFileRef.current === file &&
+                activeFileGeneration.current === fileGeneration &&
+                extractionGeneration.current === recoveryExtractionGeneration &&
+                recoveryRevision.current === currentRecoveryRevision &&
+                draftRef.current === snapshot
+              }
+              onRestore={(restored) => {
+                const reconciled = reconcileRecoveredDraft(
+                  latestExtraction.current,
+                  restored,
+                  settingsRef.current,
+                )
+                if (!reconciled) return false
+                extractionGeneration.current += 1
+                recoveryRevision.current += 1
+                invalidateExport()
+                setDraft(reconciled)
+                return true
+              }}
+            />
             {draft && extractionError && (
               <p className="mb-2 text-sm text-red-700" role="alert">
                 Die erneute Auswertung ist fehlgeschlagen. Bitte erneut
@@ -441,10 +622,12 @@ export function Home({
                             key={fileGeneration}
                             draft={draft}
                             onChange={(next) => {
+                              recoveryRevision.current += 1
                               invalidateExport()
                               setDraft(next)
                             }}
                             onUpdate={(update) => {
+                              recoveryRevision.current += 1
                               invalidateExport()
                               const today = localCalendarDate(new Date())
                               setDraft((current) =>

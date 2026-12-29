@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { InvoiceDraft, SellerProfile } from '@app/invoice-core'
 import type { UpdateInvoiceField } from './invoice-editor-types'
 import type { SellerProfileSavePlan } from '@/lib/seller-profile-save'
@@ -65,10 +65,12 @@ export function useSellerProfileSaveAction({
   update: UpdateInvoiceField
   onSaveSellerProfile?: (
     request: SellerProfileSaveRequest,
-  ) => SellerProfileSaveOutcome
+  ) => SellerProfileSaveOutcome | Promise<SellerProfileSaveOutcome>
 }) {
   const [pendingConfirmation, setPendingConfirmation] =
     useState<PendingProfileConfirmation | null>(null)
+  const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
   const [saveMessage, setSaveMessage] = useState<{
     kind: 'saved' | 'error'
     text: string
@@ -80,6 +82,7 @@ export function useSellerProfileSaveAction({
   }
 
   function beginProfileSave() {
+    if (savingRef.current) return
     setSaveMessage(null)
     if (savePlan.kind === 'confirmation-required') {
       setPendingConfirmation(
@@ -106,7 +109,7 @@ export function useSellerProfileSaveAction({
     }
 
     try {
-      handleSaveOutcome(onSaveSellerProfile({ kind: 'initial', draft }))
+      handleResult(onSaveSellerProfile({ kind: 'initial', draft }))
     } catch {
       setSaveMessage({
         kind: 'error',
@@ -142,6 +145,7 @@ export function useSellerProfileSaveAction({
   }
 
   function commitConfirmedProfileSave(choice: SellerProfileSaveChoice) {
+    if (savingRef.current) return
     if (!onSaveSellerProfile || !pendingConfirmation) return
     setSaveMessage(null)
     const draftChanged = !sameSnapshot(draft, pendingConfirmation.draftSnapshot)
@@ -175,12 +179,35 @@ export function useSellerProfileSaveAction({
           draftSnapshot: pendingConfirmation.draftSnapshot,
         },
       })
-      handleSaveOutcome(outcome)
+      handleResult(outcome)
     } catch {
       setSaveMessage({
         kind: 'error',
         text: 'Das Standard-Rechnungsstellerprofil konnte nicht gespeichert werden.',
       })
+    }
+  }
+
+  function handleResult(
+    outcome: SellerProfileSaveOutcome | Promise<SellerProfileSaveOutcome>,
+  ) {
+    if (outcome instanceof Promise) {
+      savingRef.current = true
+      setSaving(true)
+      void outcome
+        .then(handleSaveOutcome)
+        .catch(() => {
+          setSaveMessage({
+            kind: 'error',
+            text: 'Das Standard-Rechnungsstellerprofil konnte nicht gespeichert werden.',
+          })
+        })
+        .finally(() => {
+          savingRef.current = false
+          setSaving(false)
+        })
+    } else {
+      handleSaveOutcome(outcome)
     }
   }
 
@@ -225,6 +252,7 @@ export function useSellerProfileSaveAction({
         type="button"
         variant="outline"
         className="w-fit"
+        disabled={saving}
         onClick={beginProfileSave}
       >
         Als Standard-Rechnungssteller speichern
@@ -312,7 +340,8 @@ export function useSellerProfileSaveAction({
                 name="invoice-seller-profile-merge"
                 type="button"
                 size="sm"
-                onClick={() => commitConfirmedProfileSave('merge')}
+                disabled={saving}
+                onClick={() => void commitConfirmedProfileSave('merge')}
               >
                 Zusammenführen und speichern
               </Button>
@@ -322,7 +351,8 @@ export function useSellerProfileSaveAction({
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={() => commitConfirmedProfileSave('replace')}
+                disabled={saving}
+                onClick={() => void commitConfirmedProfileSave('replace')}
               >
                 Verkäuferangaben ersetzen
               </Button>
@@ -335,6 +365,7 @@ export function useSellerProfileSaveAction({
               type="button"
               size="sm"
               variant="ghost"
+              disabled={saving}
               onClick={() => {
                 setPendingConfirmation(null)
               }}

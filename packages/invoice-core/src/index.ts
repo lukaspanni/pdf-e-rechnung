@@ -15,6 +15,7 @@ import type { DraftPaymentConditions } from './payment-conditions'
 
 export { calculateLineAmount } from './line-amount'
 export { assertSourcePdfIdentity, isSourcePdfIdentity, sourcePdfIdentity } from './pdf-identity'
+export { localInvoiceDraftV1Schema } from './local-draft-schema'
 export { unconditionalPayableObservations } from './payable-observations'
 export { mergePayableObservations } from './export-review'
 export { clearExportReviews, confirmPaymentReview, confirmZeroVatReview, invalidateExportReviews, invoiceReviewBinding, paymentReviewBinding, unconditionalPaymentAmounts, zeroVatReviewBinding } from './export-review'

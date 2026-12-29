@@ -41,7 +41,7 @@ type Props = {
   exportAlert?: InvoiceExportAlert | null
   onSaveSellerProfile?: (
     request: SellerProfileSaveRequest,
-  ) => SellerProfileSaveOutcome
+  ) => SellerProfileSaveOutcome | Promise<SellerProfileSaveOutcome>
   viewerController?: PdfViewerController | null
   canGenerate?: boolean
   generating?: boolean

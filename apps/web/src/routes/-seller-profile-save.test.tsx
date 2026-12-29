@@ -110,10 +110,20 @@ function fillSellerFields() {
 
 describe('Home seller profile persistence', () => {
   beforeEach(() => {
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: (_name: string, callback: () => unknown) =>
+          Promise.resolve().then(callback),
+      },
+    })
     viewerCallbacks.loads.length = 0
   })
 
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    Reflect.deleteProperty(navigator, 'locks')
+  })
 
   it('reconfirms a persisted-profile change, then writes only the seller profile while preserving latest settings and bank details', async () => {
     const user = userEvent.setup()

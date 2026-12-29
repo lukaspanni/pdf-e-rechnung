@@ -30,6 +30,193 @@ function clearStoredSettings() {
 }
 
 describe('extraction settings', () => {
+  it('requires an explicit, persisted opt-in and preserves it when other settings change', () => {
+    const storage = storageStub()
+    expect(loadExtractionSettings(storage).localDraftEnabled).not.toBe(true)
+    expect(
+      saveExtractionSettings(
+        { invoiceNumberPatterns: [], localDraftEnabled: true },
+        storage,
+      ),
+    ).toBeNull()
+    const enabled = loadExtractionSettings(storage)
+    expect(enabled.localDraftEnabled).toBe(true)
+    expect(
+      saveExtractionSettings(
+        { ...enabled, invoiceNumberPatterns: ['test'] },
+        storage,
+      ),
+    ).toBeNull()
+    expect(loadExtractionSettings(storage).localDraftEnabled).toBe(true)
+    expect(
+      saveExtractionSettings({ ...enabled, localDraftEnabled: false }, storage),
+    ).toBeNull()
+    expect(loadExtractionSettings(storage).localDraftEnabled).toBe(false)
+  })
+
+  it('fails closed and preserves malformed consent settings', () => {
+    const storage = storageStub()
+    const raw = JSON.stringify({
+      version: 3,
+      invoiceNumberPatterns: [],
+      skipPdfaValidation: true,
+      localDraftEnabled: 'true',
+    })
+    storage.setItem('pdf-e-rechnung.settings.v3', raw)
+    expect(
+      loadExtractionSettingsState(storage).settings.localDraftEnabled,
+    ).not.toBe(true)
+    expect(
+      saveExtractionSettings(
+        { invoiceNumberPatterns: [], localDraftEnabled: true },
+        storage,
+      ),
+    ).toMatch(/nicht überschrieben/)
+    expect(storage.getItem('pdf-e-rechnung.settings.v3')).toBe(raw)
+  })
+
+  it('falls back to disabling consent in the previous settings if the new settings are invalid', () => {
+    const storage = storageStub()
+    saveExtractionSettings(
+      { invoiceNumberPatterns: ['previous'], localDraftEnabled: true },
+      storage,
+    )
+    const problem = saveExtractionSettings(
+      {
+        invoiceNumberPatterns: ['new'],
+        localDraftEnabled: false,
+        lineDefaults: { unitCode: 'too long', vatRateBasisPoints: 1900 },
+      },
+      storage,
+    )
+    expect(problem).toMatch(/Widerruf wurde gespeichert/)
+    expect(loadExtractionSettings(storage)).toMatchObject({
+      invoiceNumberPatterns: ['previous'],
+      localDraftEnabled: false,
+    })
+  })
+
+  it('retries revocation with existing settings after a failed write', () => {
+    const storage = storageStub()
+    const previous = {
+      version: 3,
+      invoiceNumberPatterns: ['previous'],
+      skipPdfaValidation: true,
+      localDraftEnabled: true,
+      sellerProfile: { name: ' Original ' },
+    }
+    storage.setItem('pdf-e-rechnung.settings.v3', JSON.stringify(previous))
+    let firstWrite = true
+    const flaky = {
+      ...storage,
+      setItem: (key: string, value: string) => {
+        if (firstWrite) {
+          firstWrite = false
+          throw new Error('quota')
+        }
+        storage.setItem(key, value)
+      },
+    }
+    expect(
+      saveExtractionSettings(
+        { invoiceNumberPatterns: ['new'], localDraftEnabled: false },
+        flaky,
+      ),
+    ).toMatch(/Widerruf wurde gespeichert/)
+    expect(loadExtractionSettings(storage)).toMatchObject({
+      invoiceNumberPatterns: ['previous'],
+      localDraftEnabled: false,
+    })
+    expect(
+      JSON.parse(storage.getItem('pdf-e-rechnung.settings.v3') ?? '{}'),
+    ).toEqual({ ...previous, localDraftEnabled: false })
+  })
+
+  it('never deletes existing settings when revocation writes fail', () => {
+    const storage = storageStub()
+    saveExtractionSettings(
+      {
+        invoiceNumberPatterns: ['saved'],
+        sellerProfile: { name: 'Profile' },
+        localDraftEnabled: true,
+      },
+      storage,
+    )
+    const original = storage.getItem('pdf-e-rechnung.settings.v3')
+    let deletionAttempted = false
+    const blockedWrites = {
+      getItem: storage.getItem,
+      setItem: () => {
+        throw new Error('quota')
+      },
+      removeItem: () => {
+        deletionAttempted = true
+      },
+    }
+    const warning = saveExtractionSettings(
+      { invoiceNumberPatterns: [], localDraftEnabled: false },
+      blockedWrites,
+    )
+    expect(warning).toMatch(/kann nach dem Neuladen wieder aktiviert sein/)
+    expect(warning).toMatch(/Browser-Einstellungen.*Website-Daten/)
+    expect(deletionAttempted).toBe(false)
+    expect(storage.getItem('pdf-e-rechnung.settings.v3')).toBe(original)
+    expect(loadExtractionSettings(storage).localDraftEnabled).toBe(true)
+  })
+
+  it('warns explicitly when revocation cannot be persisted and old opt-in remains', () => {
+    const storage = storageStub()
+    saveExtractionSettings(
+      { invoiceNumberPatterns: [], localDraftEnabled: true },
+      storage,
+    )
+    const blocked = {
+      getItem: storage.getItem,
+      setItem: () => {
+        throw new Error('blocked')
+      },
+      removeItem: () => {
+        throw new Error('blocked')
+      },
+    }
+    expect(
+      saveExtractionSettings(
+        { invoiceNumberPatterns: [], localDraftEnabled: false },
+        blocked,
+      ),
+    ).toMatch(
+      /Widerruf konnte nicht dauerhaft gespeichert.*nach dem Neuladen wieder aktiviert/,
+    )
+    expect(loadExtractionSettings(storage).localDraftEnabled).toBe(true)
+  })
+
+  it('warns explicitly when storage cannot be read', () => {
+    const blocked = {
+      getItem: () => {
+        throw new Error('blocked')
+      },
+      setItem: () => {},
+    }
+    expect(
+      saveExtractionSettings(
+        { invoiceNumberPatterns: [], localDraftEnabled: false },
+        blocked,
+      ),
+    ).toMatch(/Widerruf konnte nicht dauerhaft gespeichert/)
+  })
+
+  it('does not destroy unknown settings when a withdrawal cannot be verified', () => {
+    const storage = storageStub()
+    const raw = '{"version":4,"localDraftEnabled":true}'
+    storage.setItem('pdf-e-rechnung.settings.v3', raw)
+    expect(
+      saveExtractionSettings(
+        { invoiceNumberPatterns: [], localDraftEnabled: false },
+        storage,
+      ),
+    ).toMatch(/Widerruf konnte nicht dauerhaft gespeichert/)
+    expect(storage.getItem('pdf-e-rechnung.settings.v3')).toBe(raw)
+  })
   it('clears persisted patterns after the test', () => {
     clearStoredSettings()
   })
@@ -42,6 +229,7 @@ describe('extraction settings', () => {
 
     expect(loadExtractionSettings(storage)).toEqual({
       ...settings,
+      localDraftEnabled: false,
       skipPdfaValidation: true,
       sellerProfile: {},
     })
@@ -50,12 +238,14 @@ describe('extraction settings', () => {
   it('falls back to defaults for malformed saved data', () => {
     expect(loadExtractionSettings(storageStub('{'))).toEqual({
       invoiceNumberPatterns: [],
+      localDraftEnabled: false,
       skipPdfaValidation: true,
     })
     expect(
       loadExtractionSettings(storageStub('{"invoiceNumberPatterns":4}')),
     ).toEqual({
       invoiceNumberPatterns: [],
+      localDraftEnabled: false,
       skipPdfaValidation: true,
     })
   })
@@ -126,6 +316,7 @@ describe('extraction settings', () => {
     expect(saveExtractionSettings(settings, storage)).toBeNull()
     expect(loadExtractionSettings(storage)).toEqual({
       ...settings,
+      localDraftEnabled: false,
       sellerProfile: {},
     })
     expect(storage.getItem('pdf-e-rechnung.settings.v2')).not.toBeNull()
@@ -136,6 +327,7 @@ describe('extraction settings', () => {
       invoiceNumberPatterns: ['v2'],
       sellerProfile: {},
       skipPdfaValidation: false,
+      localDraftEnabled: false,
       lineDefaults: { unitCode: null, vatRateBasisPoints: 700 },
     })
   })

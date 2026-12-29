@@ -74,6 +74,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   vi.useRealTimers()
   vi.mocked(runInvoiceExtraction).mockReset()
 })
@@ -103,10 +104,12 @@ describe('invoice defaults in the workspace', () => {
       ).toBeEnabled(),
     )
     expect(screen.getByLabelText('Rechnungsdatum')).toHaveValue('2026-01-01')
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     await user.upload(
       input,
       new File(['two'], 'two.pdf', { type: 'application/pdf' }),
     )
+    expect(confirm).toHaveBeenCalledOnce()
     await waitFor(() =>
       expect(screen.getByLabelText('Rechnungsdatum')).toHaveValue('2026-01-02'),
     )
