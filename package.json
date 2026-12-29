@@ -9,7 +9,7 @@
     "desktop": "pnpm --filter @app/desktop tauri dev",
     "desktop:build": "pnpm --filter @app/desktop tauri build",
     "build": "pnpm --filter @app/web build && pnpm --filter @app/api-azure build",
-    "test": "pnpm --filter @app/web test && vitest run packages/invoice-core/test packages/invoice-extraction/test packages/zugferd-adapter/test packages/einvoice-service/test apps/api-azure/test --environment node",
+    "test": "node --test scripts/create-updater-metadata.test.mjs && pnpm --filter @app/web test && vitest run packages/invoice-core/test packages/invoice-extraction/test packages/zugferd-adapter/test packages/einvoice-service/test apps/api-azure/test --environment node",
     "typecheck": "pnpm --filter @app/web typecheck && pnpm --filter @app/api-azure typecheck",
     "lint": "pnpm --filter @app/web lint && eslint --config apps/web/eslint.config.js packages/**/*.ts apps/api-azure/**/*.ts",
     "format": "prettier --write .",

@@ -148,8 +148,50 @@ The desktop release workflow is started manually with a release version and
 an `include_pdfa` choice. It builds a Windows NSIS installer and a macOS ARM64
 DMG, sets the Tauri version from the input, then creates the `v<version>` tag
 and GitHub release. Prerelease versions publish as GitHub prereleases; a public
-prerelease is not private. Code signing and notarization are not configured,
-so Windows and macOS may warn about or block the unsigned downloads.
+prerelease is not private. Platform code signing and notarization are not
+configured, so Windows and macOS may warn about or block the downloads.
+
+### Desktop updater setup
+
+The release workflow runs from `main` and requires a **dedicated, persistent**
+Tauri updater key pair before it can build. The maintainer must:
+
+1. On a trusted machine, run `pnpm --filter @app/desktop tauri signer generate -- -w <secure-path>/updater.key`.
+   Set a strong password when prompted. Keep an offline backup of the private
+   key and password; do not commit, upload as a release asset, or share them.
+2. Verify that `apps/desktop/src-tauri/updater.pub` contains the exact public key
+   from `<secure-path>/updater.key.pub`. In GitHub repository settings →
+   Secrets and variables → Actions, create secrets
+   `TAURI_SIGNING_PRIVATE_KEY` containing the complete private key file and
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` containing its password.
+3. Run **Desktop releases** on `main` with a new SemVer version and the desired
+   `include_pdfa` setting. CI signs the NSIS installer and macOS app archive,
+   verifies both against the public key and checks their signed version before
+   publishing. Confirm the release and the `updater-channel` release's
+   `latest.json` asset exist. Test a real upgrade on each supported platform.
+
+The configured endpoint is specific to `lukaspanni/pdf-e-rechnung`; forks must
+change it before distributing builds. The dedicated `updater-channel` prerelease
+holds only mutable metadata, so alpha releases work without GitHub's stable-only
+`releases/latest` redirect. All users of this channel receive newer stable or
+prerelease versions; publish versions in increasing order. Publishing replaces
+the metadata only after both artifacts are built and the release exists. A
+failed channel upload leaves the preceding release advertised; rerun or repair
+the asset after investigating. Do not delete the channel release or manually
+replace its asset without checking both platform signatures and versions.
+
+The public key is embedded at build time. Changing or losing the private key
+prevents existing clients from accepting future updates; key rotation requires a
+planned migration release signed with the old key. Previously published builds
+without this updater cannot update themselves. Development builds without the
+release configuration silently skip the updater. Checks and downloads are
+silent, with a choice shown only after a verified download. “Install now” closes
+and restarts the app; “install on close” holds the update in memory until a
+normal window close, then installs without restarting. Force quit, crashes or
+some OS shutdown paths can bypass that handler; the next launch checks again.
+If deferred installation fails, the app still closes and retries on next launch.
+Users must save their work before installing or closing. Tauri update signatures
+are separate from Windows Authenticode and Apple code signing/notarization.
 
 ## Azure infrastructure with Terraform / OpenTofu
 

@@ -38,6 +38,13 @@ fn pdfa_validation_available(app: tauri::AppHandle) -> Result<bool, String> {
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(sidecar::Processes::default())
+        .plugin(tauri_plugin_process::init())
+        .setup(|app| {
+            if app.config().plugins.0.contains_key("updater") {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             open_devtools,
             generate_einvoice,
