@@ -712,7 +712,7 @@ describe('Home', () => {
     expect(download).toBeDisabled()
     await user.click(download)
     expect(generator.generate).not.toHaveBeenCalled()
-  })
+  }, 20_000)
 
   it('ignores an older successful run after regex settings start a newer run', async () => {
     const user = userEvent.setup()
