@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DatabaseError, openAppDatabase } from './database'
+import { recipientStorageKey } from './recipient-companies'
 import {
   importSelectedRecipients,
   listRecipients,
@@ -184,7 +185,13 @@ describe('recipient database state', () => {
 
   it('fails closed on import storage failure and keeps subsequent edits in memory', async () => {
     const text = JSON.stringify({ version: 1, recipients: [existing] })
-    vi.stubGlobal('localStorage', { getItem: () => text })
+    const stored = new Map([[recipientStorageKey, text]])
+    const storage = {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: vi.fn((key: string, value: string) => stored.set(key, value)),
+      removeItem: vi.fn((key: string) => stored.delete(key)),
+    }
+    vi.stubGlobal('localStorage', storage)
     const db = await openAppDatabase()
     await importSelectedRecipients(db, [other])
     const { result, unmount } = renderHook(() => useRecipientDirectory())
@@ -209,7 +216,9 @@ describe('recipient database state', () => {
     act(() => window.dispatchEvent(new Event('focus')))
     expect(result.current.recipients).toMatchObject([other, existing])
     expect(await listRecipients(db)).toMatchObject([other])
-    expect(text).toContain('Fiktiv GmbH')
+    expect(storage.getItem(recipientStorageKey)).toBe(text)
+    expect(storage.setItem).not.toHaveBeenCalled()
+    expect(storage.removeItem).not.toHaveBeenCalled()
     db.close()
     unmount()
   })
