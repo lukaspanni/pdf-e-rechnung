@@ -323,6 +323,31 @@ function zeroVatReviewFacts(draft: InvoiceDraft, view: 'visible' | 'resolved') {
   }
 }
 
+// Keep issue presentation structured while each caller retains its own ordering.
+function paymentReviewIssue(draft: InvoiceDraft): DraftValidationIssue | undefined {
+  const message = draftPaymentReviewIssue(draft)
+  return message ? { path: 'payment.printedPayable', message, severity: 'error' } : undefined
+}
+
+function paymentDeadlineIssue(
+  draft: InvoiceDraft,
+  view: 'visible' | 'resolved',
+): DraftValidationIssue | undefined {
+  const read = <T>(field: DraftField<T>): T | undefined =>
+    view === 'visible' ? field.value : resolvedField(field)
+  return paymentDeadlineRequired(read(draft.grossTotalMinor), read(draft.dueDate), read(draft.payment.terms))
+    ? { path: 'payment.terms', message: 'BR-CO-25: Bei positivem Zahlbetrag Fälligkeit oder Zahlungsbedingungen angeben.', severity: 'error' }
+    : undefined
+}
+
+function draftPaymentAnchorIssue(
+  draft: InvoiceDraft,
+  kind: 'discount' | 'net',
+): DraftValidationIssue | undefined {
+  const message = paymentAnchorIssue(draft.payment.conditions?.[kind]?.value, reviewedInvoiceDate(draft.issueDate))
+  return message ? { path: `payment.conditions.${kind}`, message, severity: 'error' } : undefined
+}
+
 /** Builds a domain invoice only after every exported field is reviewer-resolved. */
 export function verifyInvoiceDraft(draft: InvoiceDraft): VerifiedInvoice {
   if (
@@ -447,11 +472,11 @@ export function verifyInvoiceDraft(draft: InvoiceDraft): VerifiedInvoice {
   }
   const conditions = draft.payment.conditions
   for (const kind of ['discount', 'net'] as const) {
-    const problem = paymentAnchorIssue(conditions?.[kind]?.value, reviewedInvoiceDate(draft.issueDate))
-    if (problem) throw new Error(problem)
+    const issue = draftPaymentAnchorIssue(draft, kind)
+    if (issue) throw new Error(issue.message)
   }
-  if (paymentDeadlineRequired(resolvedField(draft.grossTotalMinor), resolvedField(draft.dueDate), resolvedField(draft.payment.terms)))
-    throw new Error('BR-CO-25: Bei positivem Zahlbetrag Fälligkeit oder Zahlungsbedingungen angeben.')
+  const deadlineIssue = paymentDeadlineIssue(draft, 'resolved')
+  if (deadlineIssue) throw new Error(deadlineIssue.message)
   const parsedConditions = parsePaymentConditions(draft.payment.terms.value ?? '')
   if (conditions && (
     Boolean(conditions.discount) !== Boolean(parsedConditions?.discount) ||
@@ -504,8 +529,8 @@ export function verifyInvoiceDraft(draft: InvoiceDraft): VerifiedInvoice {
     throw new Error('Bitte die Umsatzsteuer-ID des Empfängers für Reverse Charge angeben und prüfen.')
   if (zeroReview.reviewMissing)
     throw new Error('Kategorie und zugehörige 0-%-Positionen mit der PDF vergleichen und bestätigen.')
-  const paymentIssue = draftPaymentReviewIssue(draft)
-  if (paymentIssue) throw new Error(paymentIssue)
+  const paymentIssue = paymentReviewIssue(draft)
+  if (paymentIssue) throw new Error(paymentIssue.message)
   const value = {
     number: resolvedField(draft.number),
     issueDate: resolvedField(draft.issueDate),
@@ -878,15 +903,15 @@ export function validateInvoiceDraft(
     issues.push({ path: 'zeroVatExemptionReason', message: 'Grund für die gewählte Umsatzsteuerkategorie erneut prüfen', severity: 'error' })
   if (zeroReview.buyerVatIdMissing)
     issues.push({ path: 'buyer.vatId', message: 'Umsatzsteuer-ID des Empfängers für Reverse Charge angeben und prüfen', severity: 'error' })
-  const paymentIssue = draftPaymentReviewIssue(draft)
-  if (paymentIssue) issues.push({ path: 'payment.printedPayable', message: paymentIssue, severity: 'error' })
-  if (paymentDeadlineRequired(draft.grossTotalMinor.value, draft.dueDate.value, draft.payment.terms.value))
-    issues.push({ path: 'payment.terms', message: 'BR-CO-25: Bei positivem Zahlbetrag Fälligkeit oder Zahlungsbedingungen angeben.', severity: 'error' })
+  const paymentIssue = paymentReviewIssue(draft)
+  if (paymentIssue) issues.push(paymentIssue)
+  const deadlineIssue = paymentDeadlineIssue(draft, 'visible')
+  if (deadlineIssue) issues.push(deadlineIssue)
   const parsedPayment = parsePaymentConditions(draft.payment.terms.value ?? '')
   for (const kind of ['discount', 'net'] as const) {
     const value = draft.payment.conditions?.[kind]?.value
-    const problem = paymentAnchorIssue(value, reviewedInvoiceDate(draft.issueDate))
-    if (problem) issues.push({ path: `payment.conditions.${kind}`, message: problem, severity: 'error' })
+    const issue = draftPaymentAnchorIssue(draft, kind)
+    if (issue) issues.push(issue)
     if (value && !matchesParsedClause(parsedPayment?.[kind], value))
       issues.push({ path: `payment.conditions.${kind}`, message: 'Frist oder Beginn widerspricht dem Zahlungstext', severity: 'error' })
   }
