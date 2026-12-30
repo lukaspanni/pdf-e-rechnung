@@ -1,5 +1,5 @@
 export const onboardingKey = 'pdf-e-rechnung.onboarding'
-const onboardingVersion = 1
+export const onboardingVersion = 1
 
 type OnboardingResult = 'completed' | 'skipped'
 
