@@ -142,7 +142,7 @@ export function parseRecipientRecords(
     )
       return null
     const recipient = {
-      id: id.trim(),
+      id,
       ...normalizeRecipient({ name, street, postalCode, city, countryCode }),
     }
     if (
