@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import {
   confirmDraftField,
   confirmPaymentReview,
@@ -381,8 +382,17 @@ describe('export review boundaries', () => {
     const messages = validateInvoiceDraft(draft).map((issue) => issue.message)
     expect(messages).toContain('0-%-Kategorie auswählen und zusammen mit den Positionen bestätigen')
     expect(messages).toContain('Umsatzsteuer-ID des Empfängers für Reverse Charge angeben und prüfen')
-    expect(() => verifyInvoiceDraft(draft)).toThrow()
-    expect(() => verifyInvoiceDraft(draft)).not.toThrow(/0-% ausdrücklich/)
+    try {
+      verifyInvoiceDraft(draft)
+      expect.fail('Unresolved VAT rates must prevent export')
+    } catch (error) {
+      expect(error).toBeInstanceOf(z.ZodError)
+      if (!(error instanceof z.ZodError)) throw error
+      expect(error.issues).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'invalid_type', path: ['lines', 0, 'vatRateBasisPoints'] }),
+        expect.objectContaining({ code: 'invalid_type', path: ['vatBreakdown', 0, 'rateBasisPoints'] }),
+      ]))
+    }
   })
 
   it('rejects mixed zero categories at the runtime schema boundary', () => {
