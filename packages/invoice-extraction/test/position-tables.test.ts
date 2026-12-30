@@ -39,6 +39,48 @@ const row = (suffix: string, y: number, basis = '100') => [
 ]
 
 describe('six-column positions', () => {
+  it('keeps table provenance and source evidence separate across a section boundary', async () => {
+    const result = await runInvoiceExtraction({
+      pages: [
+        {
+          number: 1,
+          textItems: [
+            ...headers(),
+            ...row('a', 670),
+            item('end', 'Nettosumme', 160, 600, 60),
+            item('sum', '0,03', 470, 600),
+            ...headers('-second').map((entry) => ({
+              ...entry,
+              boundingBox: { ...entry.boundingBox!, y: 550 },
+            })),
+            ...row('b', 520),
+          ],
+        },
+      ],
+    })
+    expect(result.candidates.lines).toHaveLength(2)
+    expect(result.candidates.lines.map((line) => line.provenance)).toEqual([
+      { source: 'pdf-text', pluginId: 'line-items' },
+      { source: 'pdf-text', pluginId: 'line-items' },
+    ])
+    expect(
+      result.candidates.lines.map(
+        (line) => line.fieldSources?.description?.sourceItemIds,
+      ),
+    ).toEqual([
+      ['aa', 'da', 'wa'],
+      ['ab', 'db', 'wb'],
+    ])
+    expect(result.candidates.lines[0]?.tableContext).not.toEqual(
+      result.candidates.lines[1]?.tableContext,
+    )
+    expect(
+      result.candidates.lines.every(
+        (line) => !line.sourceItemIds.includes('sum'),
+      ),
+    ).toBe(true)
+  })
+
   it('keeps printed fields, continuation evidence and separate equal occurrences, not totals', async () => {
     const result = await runInvoiceExtraction({
       pages: [
@@ -402,7 +444,11 @@ describe('six-column positions', () => {
     expect(uncertain.draft!.lines[0]!.description.value).toBe(
       'Invented component wrapped detail',
     )
-    expect(uncertain.draft!.lines.some((line) => line.description.value === 'Reviewer choice')).toBe(false)
+    expect(
+      uncertain.draft!.lines.some(
+        (line) => line.description.value === 'Reviewer choice',
+      ),
+    ).toBe(false)
   })
 
   it.each([false, true])(

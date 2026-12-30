@@ -1,4 +1,8 @@
-import { invalidateExportReviews, mergePayableObservations, refreshPaymentConditions } from '@app/invoice-core'
+import {
+  invalidateExportReviews,
+  mergePayableObservations,
+  refreshPaymentConditions,
+} from '@app/invoice-core'
 import { createExtractionContext } from './context'
 import { documentIdentity } from './document-identity'
 import { extractPayableEvidence } from './payable-evidence'
@@ -52,15 +56,47 @@ const candidateFields: ReadonlyArray<
   'vatRows',
 ]
 
+/** Merge physical occurrences and rank alternatives before draft reconciliation. */
+function normalizeCandidates(candidates: InvoiceExtractionCandidates): void {
+  for (const field of candidateFields) {
+    if (field === 'vatRows') continue
+    if (field === 'lines') {
+      candidates.lines = mergeEquivalentCandidates(
+        field,
+        candidates.lines,
+        '',
+      ) as typeof candidates.lines
+      continue
+    }
+    const merged = mergeEquivalentCandidates(field, candidates[field], '')
+    const ranked = rankCandidates(merged, undefined)
+    if (field === 'paymentTerms')
+      ranked.sort((a, b) => {
+        if (typeof a.value !== 'string' || typeof b.value !== 'string') return 0
+        if (
+          a.page !== b.page ||
+          !a.sourceItemIds.some((id) => b.sourceItemIds.includes(id))
+        )
+          return 0
+        if (a.value.includes(b.value) && a.value !== b.value) return -1
+        if (b.value.includes(a.value) && a.value !== b.value) return 1
+        return 0
+      })
+    candidates[field] = ranked as never
+  }
+}
+
 export async function runInvoiceExtraction(
   input: ExtractionContext | DocumentModel,
   options: ExtractionOptions = {},
 ): Promise<ExtractionRunResult> {
+  // Establish identity before consulting any previous review state.
   const context = 'document' in input ? input : createExtractionContext(input)
   const identity = await documentIdentity(context.document)
-  const existingDraft = identity && options.existingDraft?.documentIdentity === identity
-    ? options.existingDraft
-    : undefined
+  const existingDraft =
+    identity && options.existingDraft?.documentIdentity === identity
+      ? options.existingDraft
+      : undefined
   const diagnostics: Array<ExtractionDiagnostic> = []
   const candidates = emptyInvoiceCandidates()
   const append = (
@@ -86,6 +122,7 @@ export async function runInvoiceExtraction(
     }
   }
 
+  // Collect raw evidence and attach its producing plugin before merging.
   append(
     extractDocumentCandidates(
       context,
@@ -120,35 +157,12 @@ export async function runInvoiceExtraction(
     }),
   )
 
-  for (const field of candidateFields) {
-    if (field === 'vatRows') continue
-    if (field === 'lines') {
-      candidates.lines = mergeEquivalentCandidates(
-        field,
-        candidates.lines,
-        '',
-      ) as typeof candidates.lines
-      continue
-    }
-    const merged = mergeEquivalentCandidates(field, candidates[field], '')
-    const ranked = rankCandidates(merged, undefined)
-    if (field === 'paymentTerms')
-      ranked.sort((a, b) => {
-        if (typeof a.value !== 'string' || typeof b.value !== 'string') return 0
-        if (
-          a.page !== b.page ||
-          !a.sourceItemIds.some((id) => b.sourceItemIds.includes(id))
-        )
-          return 0
-        if (a.value.includes(b.value) && a.value !== b.value) return -1
-        if (b.value.includes(a.value) && a.value !== b.value) return 1
-        return 0
-      })
-    candidates[field] = ranked as never
-  }
+  normalizeCandidates(candidates)
 
   // Page-copy evidence must exist before VAT rows are deduplicated. The
-  // provisional draft supplies the same line occurrences used by plan 4.
+  // provisional draft supplies the line occurrences used for copy detection.
+  // Mapping also reconciles summary evidence; the copy annotations below are
+  // applied to the original candidates before the authoritative reconciliation.
   const provisionalDraft = mapExtractionResultToDraft(
     { candidates, diagnostics },
     existingDraft,
@@ -168,6 +182,7 @@ export async function runInvoiceExtraction(
       : row
   })
 
+  // Reconcile summary evidence only after copy decisions have annotated VAT rows.
   const reconciled = reconcileSummary(candidates)
   Object.assign(candidates, reconciled.candidates)
   diagnostics.push(...reconciled.diagnostics)
@@ -181,14 +196,24 @@ export async function runInvoiceExtraction(
   if (identity) draft.documentIdentity = identity
   if (identity && context.document.sourcePdf && identity.startsWith('sha256:'))
     draft.sourcePdfIdentity = identity
-  const knownSamePdf = Boolean(identity && draft.sourcePdfIdentity && existingDraft?.sourcePdfIdentity === identity)
+  const knownSamePdf = Boolean(
+    identity &&
+    draft.sourcePdfIdentity &&
+    existingDraft?.sourcePdfIdentity === identity,
+  )
   const observations = extractPayableEvidence(context)
   draft.payment.latestPayableObservations = observations
-  draft.payment.payableObservations = mergePayableObservations(knownSamePdf ? existingDraft?.payment.payableObservations ?? [] : [], observations)
+  draft.payment.payableObservations = mergePayableObservations(
+    knownSamePdf ? (existingDraft?.payment.payableObservations ?? []) : [],
+    observations,
+  )
   if (knownSamePdf && existingDraft) {
-    if (existingDraft.payment.printedPayable) draft.payment.printedPayable = existingDraft.payment.printedPayable
-    if (existingDraft.payment.reviewBinding) draft.payment.reviewBinding = existingDraft.payment.reviewBinding
-    if (existingDraft.zeroVatReviewBinding) draft.zeroVatReviewBinding = existingDraft.zeroVatReviewBinding
+    if (existingDraft.payment.printedPayable)
+      draft.payment.printedPayable = existingDraft.payment.printedPayable
+    if (existingDraft.payment.reviewBinding)
+      draft.payment.reviewBinding = existingDraft.payment.reviewBinding
+    if (existingDraft.zeroVatReviewBinding)
+      draft.zeroVatReviewBinding = existingDraft.zeroVatReviewBinding
   }
   for (const line of candidates.lines) {
     if (line.value.hasPriceBasis && line.value.unitPriceMinor === undefined)
@@ -212,6 +237,7 @@ export async function runInvoiceExtraction(
       })
   }
   if (copies.length) draft.duplicatePageProposals = copies
+  // Semantic enrichment sees the reconciled draft and complete diagnostics.
   const sourceDocument = context.document
   const semanticDocument = createSemanticDocument(sourceDocument, {
     candidates,
@@ -243,6 +269,9 @@ export async function runInvoiceExtraction(
       pluginId: 'mock-semantic',
     })
   }
-  draft = invalidateExportReviews(refreshPaymentConditions(draft, existingDraft))
+  // Bind reviews to the final, enriched state, never the provisional draft.
+  draft = invalidateExportReviews(
+    refreshPaymentConditions(draft, existingDraft),
+  )
   return { candidates, diagnostics, draft }
 }
