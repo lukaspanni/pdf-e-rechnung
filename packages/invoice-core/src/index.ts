@@ -287,6 +287,42 @@ const resolvedField = <T>(field: DraftField<T>): T | undefined => {
   return field.value
 }
 
+// The checklist can prompt about unconfirmed visible values; export must only
+// consider resolved values. Keep both views over the same review predicates.
+function zeroVatReviewFacts(draft: InvoiceDraft, view: 'visible' | 'resolved') {
+  const read = <T>(field: DraftField<T>): T | undefined =>
+    view === 'visible' ? field.value : resolvedField(field)
+  const hasZeroVat =
+    effectiveInvoiceLines(draft).some((line) => read(line.vatRateBasisPoints) === 0) ||
+    draft.vatBreakdown.some((vat) => read(vat.rateBasisPoints) === 0)
+  const category = draft.zeroVatCategory ? read(draft.zeroVatCategory) : undefined
+  const resolvedCategory = draft.zeroVatCategory
+    ? resolvedField(draft.zeroVatCategory)
+    : undefined
+  const reason = draft.zeroVatExemptionReason
+    ? resolvedField(draft.zeroVatExemptionReason)
+    : undefined
+  const requiresReason = hasZeroVat && (category === 'E' || category === 'AE')
+  return {
+    hasZeroVat,
+    category,
+    reason,
+    categoryMissing: hasZeroVat && resolvedCategory === undefined,
+    reasonMissing: requiresReason && !reason?.trim(),
+    reasonCategoryMismatch:
+      requiresReason &&
+      (!draft.zeroVatReasonCategory ||
+        resolvedField(draft.zeroVatReasonCategory) !== category),
+    buyerVatIdMissing:
+      hasZeroVat && category === 'AE' &&
+      !resolvedField(draft.buyer.vatId ?? { status: 'missing' })?.trim(),
+    reviewMissing:
+      hasZeroVat &&
+      (!draft.zeroVatReviewBinding ||
+        draft.zeroVatReviewBinding !== zeroVatReviewBinding(draft)),
+  }
+}
+
 /** Builds a domain invoice only after every exported field is reviewer-resolved. */
 export function verifyInvoiceDraft(draft: InvoiceDraft): VerifiedInvoice {
   if (
@@ -454,22 +490,19 @@ export function verifyInvoiceDraft(draft: InvoiceDraft): VerifiedInvoice {
     throw new Error(
       'Fehlende PDF-Angaben zu Menge, Einheit oder Preiseinheit müssen erneut geprüft werden.',
     )
-  const hasZeroVat = invoiceLines.some((line) => resolvedField(line.vatRateBasisPoints) === 0) ||
-    draft.vatBreakdown.some((vat) => resolvedField(vat.rateBasisPoints) === 0)
-  const selectedZeroCategory = draft.zeroVatCategory
-    ? resolvedField(draft.zeroVatCategory)
-    : undefined
-  if (hasZeroVat && selectedZeroCategory === undefined)
+  const zeroReview = zeroVatReviewFacts(draft, 'resolved')
+  const hasZeroVat = zeroReview.hasZeroVat
+  const zeroCategory = zeroReview.category
+  const exemptionReason = zeroReview.reason
+  if (zeroReview.categoryMissing)
     throw new Error('Die Umsatzsteuerkategorie für 0 % ausdrücklich auswählen und prüfen.')
-  const zeroCategory = selectedZeroCategory
-  const exemptionReason = draft.zeroVatExemptionReason && resolvedField(draft.zeroVatExemptionReason)
-  if (hasZeroVat && (zeroCategory === 'E' || zeroCategory === 'AE') && !exemptionReason?.trim())
+  if (zeroReview.reasonMissing)
     throw new Error('Bitte den Grund für die Steuerbefreiung bzw. Steuerschuldnerschaft angeben.')
-  if (hasZeroVat && (zeroCategory === 'E' || zeroCategory === 'AE') && (!draft.zeroVatReasonCategory || resolvedField(draft.zeroVatReasonCategory) !== zeroCategory))
+  if (zeroReview.reasonCategoryMismatch)
     throw new Error('Bitte den Grund für die gewählte Umsatzsteuerkategorie erneut prüfen.')
-  if (hasZeroVat && zeroCategory === 'AE' && !resolvedField(draft.buyer.vatId ?? { status: 'missing' })?.trim())
+  if (zeroReview.buyerVatIdMissing)
     throw new Error('Bitte die Umsatzsteuer-ID des Empfängers für Reverse Charge angeben und prüfen.')
-  if (hasZeroVat && (!draft.zeroVatReviewBinding || draft.zeroVatReviewBinding !== zeroVatReviewBinding(draft)))
+  if (zeroReview.reviewMissing)
     throw new Error('Kategorie und zugehörige 0-%-Positionen mit der PDF vergleichen und bestätigen.')
   const paymentIssue = draftPaymentReviewIssue(draft)
   if (paymentIssue) throw new Error(paymentIssue)
@@ -833,15 +866,14 @@ export function validateInvoiceDraft(
   })
   if (!isSourcePdfIdentity(draft.sourcePdfIdentity) || draft.sourcePdfIdentity !== draft.documentIdentity)
     issues.push({ path: 'global', message: 'Identität der Quelldatei fehlt. PDF erneut öffnen und prüfen.', severity: 'error' })
-  const hasZeroVat = effectiveInvoiceLines(draft).some((line) => line.vatRateBasisPoints.value === 0) || draft.vatBreakdown.some((vat) => vat.rateBasisPoints.value === 0)
-  const category = draft.zeroVatCategory?.value
-  if (hasZeroVat && (!draft.zeroVatCategory || resolvedField(draft.zeroVatCategory) === undefined || !draft.zeroVatReviewBinding || draft.zeroVatReviewBinding !== zeroVatReviewBinding(draft)))
+  const zeroReview = zeroVatReviewFacts(draft, 'visible')
+  if (zeroReview.categoryMissing || zeroReview.reviewMissing)
     issues.push({ path: 'zeroVatCategory', message: '0-%-Kategorie auswählen und zusammen mit den Positionen bestätigen', severity: 'error' })
-  if (hasZeroVat && (category === 'E' || category === 'AE') && (!draft.zeroVatExemptionReason || !resolvedField(draft.zeroVatExemptionReason)?.trim()))
+  if (zeroReview.reasonMissing)
     issues.push({ path: 'zeroVatExemptionReason', message: 'Grund für die Steuerbefreiung bzw. Steuerschuldnerschaft angeben und prüfen', severity: 'error' })
-  if (hasZeroVat && (category === 'E' || category === 'AE') && (!draft.zeroVatReasonCategory || resolvedField(draft.zeroVatReasonCategory) !== category))
+  if (zeroReview.reasonCategoryMismatch)
     issues.push({ path: 'zeroVatExemptionReason', message: 'Grund für die gewählte Umsatzsteuerkategorie erneut prüfen', severity: 'error' })
-  if (hasZeroVat && category === 'AE' && (!draft.buyer.vatId || !resolvedField(draft.buyer.vatId)?.trim()))
+  if (zeroReview.buyerVatIdMissing)
     issues.push({ path: 'buyer.vatId', message: 'Umsatzsteuer-ID des Empfängers für Reverse Charge angeben und prüfen', severity: 'error' })
   const paymentIssue = draftPaymentReviewIssue(draft)
   if (paymentIssue) issues.push({ path: 'payment.printedPayable', message: paymentIssue, severity: 'error' })

@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import {
   confirmDraftField,
   confirmPaymentReview,
@@ -343,6 +344,55 @@ describe('export review boundaries', () => {
     expect(() => verifyInvoiceDraft(draft)).toThrow(/Grund/)
     draft.zeroVatReasonCategory.value = 'AE'
     expect(() => verifyInvoiceDraft(draft)).toThrow(/Umsatzsteuer-ID/)
+  })
+
+  it('keeps checklist and export zero-VAT rules aligned across review changes', () => {
+    let draft = reviewPayment(zeroVatDraft(), 10000)
+    const messages = () => validateInvoiceDraft(draft).map((issue) => issue.message)
+    expect(messages()).toContain('0-%-Kategorie auswählen und zusammen mit den Positionen bestätigen')
+    expect(() => verifyInvoiceDraft(draft)).toThrow(/kategorie/i)
+
+    draft.zeroVatCategory = { value: 'AE', status: 'user-edited' }
+    expect(messages()).toContain('Grund für die Steuerbefreiung bzw. Steuerschuldnerschaft angeben und prüfen')
+    expect(messages()).toContain('Grund für die gewählte Umsatzsteuerkategorie erneut prüfen')
+    expect(messages()).toContain('Umsatzsteuer-ID des Empfängers für Reverse Charge angeben und prüfen')
+    expect(() => verifyInvoiceDraft(draft)).toThrow(/Grund/)
+
+    draft.zeroVatExemptionReason = { value: 'Synthetic', status: 'user-confirmed' }
+    draft.zeroVatReasonCategory = { value: 'AE', status: 'user-confirmed' }
+    draft.buyer.vatId = { value: 'DE123456789', status: 'user-confirmed' }
+    draft = confirmPaymentReview(confirmZeroVatReview(draft))
+    expect(messages().filter((message) => /0-%-Kategorie|Grund für die|Reverse Charge/.test(message))).toEqual([])
+    expect(() => verifyInvoiceDraft(draft)).not.toThrow()
+
+    draft.zeroVatExemptionReason.status = 'extracted'
+    expect(messages()).toContain('Grund für die Steuerbefreiung bzw. Steuerschuldnerschaft angeben und prüfen')
+    expect(() => verifyInvoiceDraft(draft)).toThrow(/Grund/)
+    draft.zeroVatExemptionReason.status = 'user-confirmed'
+    draft.lines[0]!.description.value = 'Changed evidence'
+    expect(messages()).toContain('0-%-Kategorie auswählen und zusammen mit den Positionen bestätigen')
+    expect(() => verifyInvoiceDraft(draft)).toThrow(/0-%-Positionen/)
+  })
+
+  it('prompts on visible unresolved zero VAT without treating it as resolved for export', () => {
+    const draft = reviewPayment(zeroVatDraft(), 10000)
+    draft.lines[0]!.vatRateBasisPoints.status = 'extracted'
+    draft.vatBreakdown[0]!.rateBasisPoints.status = 'extracted'
+    draft.zeroVatCategory = { value: 'AE', status: 'extracted' }
+    const messages = validateInvoiceDraft(draft).map((issue) => issue.message)
+    expect(messages).toContain('0-%-Kategorie auswählen und zusammen mit den Positionen bestätigen')
+    expect(messages).toContain('Umsatzsteuer-ID des Empfängers für Reverse Charge angeben und prüfen')
+    try {
+      verifyInvoiceDraft(draft)
+      expect.fail('Unresolved VAT rates must prevent export')
+    } catch (error) {
+      expect(error).toBeInstanceOf(z.ZodError)
+      if (!(error instanceof z.ZodError)) throw error
+      expect(error.issues).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'invalid_type', path: ['lines', 0, 'vatRateBasisPoints'] }),
+        expect.objectContaining({ code: 'invalid_type', path: ['vatBreakdown', 0, 'rateBasisPoints'] }),
+      ]))
+    }
   })
 
   it('rejects mixed zero categories at the runtime schema boundary', () => {
