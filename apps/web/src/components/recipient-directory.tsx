@@ -81,6 +81,8 @@ export function RecipientDirectory({
       for (const key of recipientKeys) {
         const field = next.buyer[key]
         const detected = directory.detectedBuyer?.[key]
+        const unresolvedSource =
+          detected?.status === 'missing' && detected.source
         const latestEvidence =
           detected &&
           (detected.status === 'extracted' ||
@@ -116,7 +118,9 @@ export function RecipientDirectory({
         if (
           field.value === selected[key] &&
           (!evidence || evidence.value === selected[key]) &&
-          !newEvidence
+          !newEvidence &&
+          !detected?.alternatives?.length &&
+          !unresolvedSource
         )
           continue
         const edited = editDraftField(field, selected[key])
@@ -143,6 +147,35 @@ export function RecipientDirectory({
           field.value !== selected[key]
         ) {
           edited.reviewRequired = true
+        }
+        if (latestEvidence?.value === selected[key]) {
+          edited.reviewRequired = true
+        }
+        if (unresolvedSource) {
+          edited.reviewRequired = true
+          if (!edited.source) edited.source = unresolvedSource
+          else if (
+            JSON.stringify(edited.source) !== JSON.stringify(unresolvedSource)
+          ) {
+            edited.alternatives = [
+              ...(edited.alternatives ?? []),
+              { value: unresolvedSource.sourceText, source: unresolvedSource },
+            ]
+          }
+        }
+        // A missing value can still carry ambiguous PDF alternatives.
+        if (detected?.alternatives?.length) {
+          edited.reviewRequired = true
+          edited.alternatives = [
+            ...(edited.alternatives ?? []),
+            ...detected.alternatives.filter(
+              (candidate) =>
+                !(edited.alternatives ?? []).some(
+                  (existing) =>
+                    JSON.stringify(existing) === JSON.stringify(candidate),
+                ),
+            ),
+          ]
         }
         next.buyer[key] = edited
       }

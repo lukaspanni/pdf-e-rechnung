@@ -8,7 +8,7 @@ import {
   readLocalDraft,
   saveLocalDraft,
 } from './local-draft'
-import type { InvoiceDraft, localInvoiceDraftV1Schema } from '@app/invoice-core'
+import type { InvoiceDraft, localInvoiceDraftV2Schema } from '@app/invoice-core'
 
 function memoryStorage() {
   const data = new Map<string, string>()
@@ -129,7 +129,7 @@ describe('local draft storage', () => {
     })
   })
   it('keeps persisted object keys aligned with the draft model', () => {
-    type Stored = ReturnType<typeof localInvoiceDraftV1Schema.parse>
+    type Stored = ReturnType<typeof localInvoiceDraftV2Schema.parse>
     expectTypeOf<keyof Stored>().toEqualTypeOf<keyof InvoiceDraft>()
     expectTypeOf<keyof Stored['number']>().toEqualTypeOf<
       keyof InvoiceDraft['number']
@@ -147,10 +147,19 @@ describe('local draft storage', () => {
 
   it('round-trips safety state but clears export reviews, without storing PDF bytes', async () => {
     const { storage, draft, options } = await setup()
+    draft.buyer.name = {
+      status: 'user-edited',
+      value: 'Buyer',
+      reviewRequired: true,
+    }
+    const line = draft.lines[0]
+    if (!line) throw new Error('Missing fixture line')
+    line.description.reviewRequired = true
     expect(await saveLocalDraft({ ...options, draft })).toMatchObject({
       kind: 'ok',
     })
     const raw = storage.getItem(LOCAL_DRAFT_KEY)!
+    expect(JSON.parse(raw).version).toBe(2)
     expect(raw).not.toContain('%PDF-one')
     expect(raw).not.toContain('payment-review')
     expect(raw).not.toContain('zero-review')
@@ -168,6 +177,55 @@ describe('local draft storage', () => {
     })
     expect(await readLocalDraft(options)).toEqual({ kind: 'not-found' })
   })
+
+  it.each([false, true])(
+    'reads v1 in memory without rewriting and requires buyer review (writeId: %s)',
+    async (writeId) => {
+      const { storage, draft, options } = await setup()
+      draft.buyer.name = { status: 'user-confirmed', value: 'Buyer' }
+      draft.buyer.vatId = { status: 'user-edited', value: 'DE123' }
+      const legacy = JSON.stringify({
+        version: 1,
+        identity: draft.documentIdentity,
+        savedAt: Date.now(),
+        ...(writeId ? { writeId: crypto.randomUUID() } : {}),
+        draft,
+      })
+      storage.setItem(LOCAL_DRAFT_KEY, legacy)
+      expect(await readLocalDraft({ ...options, enabled: false })).toEqual({
+        kind: 'disabled',
+      })
+      expect(await readLocalDraft({ ...options, pdf: otherPdf })).toEqual({
+        kind: 'different-pdf',
+      })
+      const result = await readLocalDraft(options)
+      expect(result.kind).toBe('ok')
+      if (result.kind !== 'ok') throw new Error('Legacy record was not read')
+      expect(result.value.draft.buyer.name).toMatchObject({
+        value: 'Buyer',
+        reviewRequired: true,
+      })
+      expect(result.value.draft.buyer.vatId).toMatchObject({
+        value: 'DE123',
+        reviewRequired: true,
+      })
+      expect(result.value.draft.number).toEqual(draft.number)
+      expect(result.value.draft.payment.reviewBinding).toBeUndefined()
+      expect(storage.getItem(LOCAL_DRAFT_KEY)).toBe(legacy)
+      expect(
+        await saveLocalDraft({
+          ...options,
+          draft: result.value.draft,
+          expectedSnapshot: result.value.snapshot,
+        }),
+      ).toMatchObject({ kind: 'ok' })
+      expect(JSON.parse(storage.getItem(LOCAL_DRAFT_KEY)!).version).toBe(2)
+      expect(await readLocalDraft(options)).toMatchObject({
+        kind: 'ok',
+        value: { draft: { buyer: { name: { reviewRequired: true } } } },
+      })
+    },
+  )
 
   it('requires consent and exact matching source PDF identity', async () => {
     const { storage, draft, options } = await setup()
@@ -320,7 +378,22 @@ describe('local draft storage', () => {
     const original = JSON.parse(storage.getItem(LOCAL_DRAFT_KEY)!)
     const cases = [
       '{',
-      JSON.stringify({ ...original, version: 2 }),
+      JSON.stringify({ ...original, version: 3 }),
+      JSON.stringify({
+        ...original,
+        draft: {
+          ...original.draft,
+          number: { ...original.draft.number, reviewRequired: false },
+        },
+      }),
+      JSON.stringify({
+        ...original,
+        version: 1,
+        draft: {
+          ...original.draft,
+          number: { ...original.draft.number, reviewRequired: true },
+        },
+      }),
       JSON.stringify({ ...original, extra: true }),
       JSON.stringify({ ...original, savedAt: Date.now() + 60_000 }),
       JSON.stringify({

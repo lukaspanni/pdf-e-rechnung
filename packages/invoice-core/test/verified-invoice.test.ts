@@ -81,7 +81,7 @@ describe('verifyInvoiceDraft', () => {
     }
 
     expect(() => verifyInvoiceDraft(withPaymentReview(draft))).toThrow(
-      'Neue PDF-Angaben müssen geprüft werden.',
+      'Angaben müssen erneut geprüft werden.',
     )
 
     draft.seller.countryCode = confirmDraftField(draft.seller.countryCode)

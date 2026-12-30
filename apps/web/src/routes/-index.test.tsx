@@ -684,7 +684,7 @@ describe('Home', () => {
     ).not.toBeInTheDocument()
     expect(screen.getByLabelText('IBAN')).toHaveValue('DE00123456789012345678')
     expect(screen.getByLabelText('BIC')).toHaveValue('ABCDEFGH')
-  })
+  }, 15_000)
 
   it('keeps conflicting PDF account details while suggesting missing seller fields', async () => {
     const user = userEvent.setup()

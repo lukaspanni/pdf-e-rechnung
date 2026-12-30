@@ -64,6 +64,119 @@ function Editor({
 }
 
 describe('recipient directory controls', () => {
+  it('requires explicit review of matching unconfirmed PDF evidence and retained VAT', async () => {
+    const user = userEvent.setup()
+    const draft = createInvoiceDraft()
+    draft.buyer.vatId = { value: 'DE123', status: 'user-confirmed' }
+    const detectedBuyer = structuredClone(draft.buyer)
+    detectedBuyer.name = { value: record.name, status: 'extracted' }
+    const onUpdate = vi.fn()
+    render(
+      <Editor
+        initial={draft}
+        detectedBuyer={detectedBuyer}
+        onUpdate={onUpdate}
+      />,
+    )
+    await user.selectOptions(
+      screen.getByLabelText('Gespeicherter Empfänger'),
+      'one',
+    )
+    await user.click(screen.getByRole('button', { name: 'Auswahl übernehmen' }))
+    const next = onUpdate.mock.lastCall?.[0] as InvoiceDraft
+    expect(next.buyer.name).toMatchObject({
+      value: record.name,
+      reviewRequired: true,
+    })
+    expect(next.buyer.vatId).toMatchObject({
+      value: 'DE123',
+      reviewRequired: true,
+    })
+    expect(() => verifyInvoiceDraft(next)).toThrow(
+      'Angaben müssen erneut geprüft werden.',
+    )
+    next.buyer.name = confirmDraftField(next.buyer.name)
+    expect(() => verifyInvoiceDraft(next)).toThrow(
+      'Angaben müssen erneut geprüft werden.',
+    )
+    next.buyer.vatId = confirmDraftField(next.buyer.vatId!)
+    expect(next.buyer.vatId).not.toHaveProperty('reviewRequired')
+  })
+
+  it('preserves ambiguous missing PDF alternatives and requires review', async () => {
+    const user = userEvent.setup()
+    const draft = createInvoiceDraft()
+    const detectedBuyer = structuredClone(draft.buyer)
+    const source = {
+      page: 1,
+      sourceText: 'Deutschland / Österreich',
+      sourceItemIds: ['country'],
+    }
+    detectedBuyer.countryCode = {
+      status: 'missing',
+      alternatives: [
+        { value: 'DE', source },
+        { value: 'AT', source },
+      ],
+    }
+    const onUpdate = vi.fn()
+    render(
+      <Editor
+        initial={draft}
+        detectedBuyer={detectedBuyer}
+        onUpdate={onUpdate}
+      />,
+    )
+    await user.selectOptions(
+      screen.getByLabelText('Gespeicherter Empfänger'),
+      'one',
+    )
+    await user.click(screen.getByRole('button', { name: 'Auswahl übernehmen' }))
+    const next = onUpdate.mock.lastCall?.[0] as InvoiceDraft
+    expect(next.buyer.countryCode).toMatchObject({
+      reviewRequired: true,
+      alternatives: detectedBuyer.countryCode.alternatives,
+    })
+    expect(() => verifyInvoiceDraft(next)).toThrow(
+      'Angaben müssen erneut geprüft werden.',
+    )
+  })
+
+  it('requires review for a missing country with unrecognized source text', async () => {
+    const user = userEvent.setup()
+    const draft = createInvoiceDraft()
+    const detectedBuyer = structuredClone(draft.buyer)
+    const source = {
+      page: 1,
+      sourceText: 'Unbekanntes Land',
+      sourceItemIds: ['country'],
+    }
+    detectedBuyer.countryCode = { status: 'missing', source }
+    const onUpdate = vi.fn()
+    render(
+      <Editor
+        initial={draft}
+        detectedBuyer={detectedBuyer}
+        onUpdate={onUpdate}
+      />,
+    )
+    await user.selectOptions(
+      screen.getByLabelText('Gespeicherter Empfänger'),
+      'one',
+    )
+    await user.click(screen.getByRole('button', { name: 'Auswahl übernehmen' }))
+    const next = onUpdate.mock.lastCall?.[0] as InvoiceDraft
+    expect(next.buyer.countryCode).toMatchObject({
+      reviewRequired: true,
+      source,
+    })
+    expect(() => verifyInvoiceDraft(next)).toThrow(
+      'Angaben müssen erneut geprüft werden.',
+    )
+    next.buyer.countryCode = confirmDraftField(next.buyer.countryCode)
+    expect(next.buyer.countryCode).not.toHaveProperty('reviewRequired')
+  })
+
   it('requires explicit apply, preserves evidence and review, and clears an absent country', async () => {
     const user = userEvent.setup()
     const draft = createInvoiceDraft()

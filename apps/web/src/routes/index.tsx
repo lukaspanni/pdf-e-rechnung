@@ -38,6 +38,7 @@ export function Home({
     viewerError,
     viewerAttempt,
     draft,
+    detectedBuyer,
     settings,
     settingsProblem,
     pdfaCapability,
@@ -62,6 +63,7 @@ export function Home({
     changeDraft,
     updateDraft,
   } = useReviewSession({ generator, loadCapability })
+  const directoryState = useRecipientDirectory()
 
   function dropFile(event: DragEvent<HTMLDivElement>) {
     event.preventDefault()

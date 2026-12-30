@@ -1,6 +1,7 @@
 import {
   clearExportReviews,
   localInvoiceDraftV1Schema,
+  localInvoiceDraftV2Schema,
   sourcePdfIdentity,
 } from '@app/invoice-core'
 import { DRAFT_LOCK_NAME } from './extraction-settings'
@@ -101,7 +102,7 @@ export async function saveLocalDraft(
   let pdf: Uint8Array
   try {
     pdf = Uint8Array.from(options.pdf)
-    const parsed = localInvoiceDraftV1Schema.safeParse(
+    const parsed = localInvoiceDraftV2Schema.safeParse(
       clearExportReviews(options.draft),
     )
     if (!parsed.success) return { kind: 'invalid' }
@@ -116,7 +117,7 @@ export async function saveLocalDraft(
   } catch {
     return { kind: 'invalid' }
   }
-  const parsed = localInvoiceDraftV1Schema.safeParse(raw)
+  const parsed = localInvoiceDraftV2Schema.safeParse(raw)
   if (!parsed.success) return { kind: 'invalid' }
   try {
     const identity = await sourcePdfIdentity(pdf)
@@ -141,7 +142,7 @@ export async function saveLocalDraft(
         if (existing.identity !== identity) return { kind: 'different-pdf' }
       }
       const data = JSON.stringify({
-        version: 1,
+        version: 2,
         identity,
         savedAt: Date.now(),
         writeId: crypto.randomUUID(),
@@ -175,7 +176,7 @@ function parseRecord(
         !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
           record['writeId'],
         ))) ||
-    record['version'] !== 1 ||
+    (record['version'] !== 1 && record['version'] !== 2) ||
     typeof record['identity'] !== 'string' ||
     !/^sha256:[a-f0-9]{64}$/.test(record['identity']) ||
     typeof record['savedAt'] !== 'number' ||
@@ -184,7 +185,11 @@ function parseRecord(
     record['savedAt'] > Date.now()
   )
     return undefined
-  const parsed = localInvoiceDraftV1Schema.safeParse(record['draft'])
+  const parsed = (
+    record['version'] === 1
+      ? localInvoiceDraftV1Schema
+      : localInvoiceDraftV2Schema
+  ).safeParse(record['draft'])
   if (
     !parsed.success ||
     parsed.data.documentIdentity !== record['identity'] ||
@@ -192,10 +197,26 @@ function parseRecord(
   )
     return undefined
   // JSON cannot contain undefined; Zod's optional output type includes it.
+  const draft = parsed.data as InvoiceDraft
+  if (record['version'] === 1) {
+    // V1 did not record recipient-change review state. Never treat its absence
+    // as proof that the saved buyer values were confirmed for this identity.
+    for (const key of [
+      'name',
+      'street',
+      'postalCode',
+      'city',
+      'countryCode',
+      'vatId',
+    ] as const) {
+      const field = draft.buyer[key]
+      if (field?.value) field.reviewRequired = true
+    }
+  }
   return {
     identity: record['identity'],
     savedAt: record['savedAt'],
-    draft: parsed.data as InvoiceDraft,
+    draft,
   }
 }
 

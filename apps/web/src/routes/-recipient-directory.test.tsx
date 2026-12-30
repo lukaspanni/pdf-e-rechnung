@@ -10,6 +10,7 @@ import type { DocumentModel } from '@app/pdf-core'
 import type * as Extraction from '@app/invoice-extraction'
 import { openAppDatabase } from '@/lib/database'
 import { importSelectedRecipients } from '@/lib/recipient-repository'
+import { onboardingKey, onboardingVersion } from '@/lib/onboarding'
 
 vi.mock('@app/invoice-extraction', async (original) => ({
   ...(await original<typeof Extraction>()),
@@ -74,6 +75,11 @@ describe('recipient PDF detection lifecycle', () => {
       setItem: (key: string, value: string) => values.set(key, value),
       removeItem: (key: string) => values.delete(key),
     })
+    localStorage.setItem(
+      onboardingKey,
+      JSON.stringify({ version: onboardingVersion, result: 'completed' }),
+    )
+    vi.stubGlobal('confirm', vi.fn(() => true))
     localStorage.setItem(
       'pdf-e-rechnung.recipient-companies.v1',
       JSON.stringify({ version: 1, recipients: [recipient] }),
