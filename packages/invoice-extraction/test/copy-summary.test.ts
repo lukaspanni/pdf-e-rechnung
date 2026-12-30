@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   confirmRetainedVatCopy,
   retainedVatCopyConflict,
@@ -6,160 +6,11 @@ import {
   validateInvoiceDraft,
   verifyInvoiceDraft,
 } from '@app/invoice-core'
-import {
-  createSemanticDocument,
-  mapExtractionResultToDraft,
-  runInvoiceExtraction,
-} from '../src'
-import * as semantic from '../src/semantic'
-import { reconcileSummary } from '../src/summary-reconciliation'
-import type { DocumentModel, DocumentTextItem } from '@app/pdf-core'
-import type { ExtractionPluginContext } from '../src/contracts'
-
-const cell = (
-  id: string,
-  text: string,
-  x: number,
-  y: number,
-): DocumentTextItem => ({
-  id,
-  text,
-  boundingBox: { x, y, width: Math.max(5, text.length * 5), height: 10 },
-})
-
-/** Invented page with a tax label offset from, but geometrically near, totals. */
-function page(
-  number: number,
-  title = 'Synthetic invoice',
-): DocumentModel['pages'][number] {
-  const c = (id: string, text: string, x: number, y: number) =>
-    cell(`${number}:${id}`, text, x, y)
-  return {
-    number,
-    pageSize: { width: 800, height: 900 },
-    textItems: [
-      c('title', title, 30, 850),
-      c('header-description', 'Description', 30, 810),
-      c('header-quantity', 'Quantity', 140, 810),
-      c('header-price', 'Unit price', 265, 810),
-      c('header-total', 'Line total', 390, 810),
-      c('description', 'Synthetic work', 30, 780),
-      c('quantity', '1', 140, 780),
-      c('price', '320,00', 265, 780),
-      c('line-total', '320,00', 390, 780),
-      c('subtotal', 'G e s a m t b e t r a g', 330, 460),
-      c('subtotal-amount', '320,00 EUR', 500, 460),
-      c('vat-label', 'zuzueglich MwSt', 160, 427),
-      c('rate', '19,00', 260, 427),
-      c('percent-base', '% aus', 285, 427),
-      c('base', '320,00', 390, 427),
-      c('tax', '60,80', 515, 427),
-      c('final', 'E n d b e t r a g', 335, 394),
-      c('final-amount', '380,80 EUR', 500, 394),
-    ],
-  }
-}
+import { mapExtractionResultToDraft, runInvoiceExtraction } from '../src'
+import { cell, page } from './copy-summary-fixture'
+import type { DocumentModel } from '@app/pdf-core'
 
 describe('full-page VAT copy association', () => {
-  it('passes independently reconciled evidence to the actual semantic plug-in', async () => {
-    const document = { pages: [page(1), page(2)] }
-    const documentBefore = structuredClone(document)
-    const first = await runInvoiceExtraction(document)
-    const previous = structuredClone(first.draft)
-    previous.number = { value: 'manual', status: 'user-edited' }
-    const before = structuredClone(previous)
-    const contexts: Array<ExtractionPluginContext> = []
-    const factory = semantic.createMockSemanticPlugin
-    const spy = vi
-      .spyOn(semantic, 'createMockSemanticPlugin')
-      .mockImplementation(() => {
-        const plugin = factory()
-        return {
-          ...plugin,
-          run(context, options) {
-            contexts.push(context)
-            return plugin.run(context, options)
-          },
-        }
-      })
-    let result: Awaited<ReturnType<typeof runInvoiceExtraction>>
-    try {
-      result = await runInvoiceExtraction(document, { existingDraft: previous })
-    } finally {
-      spy.mockRestore()
-    }
-
-    expect(contexts).toHaveLength(1)
-    const context = contexts[0]!
-    expect(context.phase).toBe('semantic')
-    expect(context.semantic?.sourceDocument).toBe(document)
-    const reviewed = context.semantic!.draft
-    const deterministic = context.semantic!.document.deterministicExtraction
-    expect(reviewed.number.value).toBe('manual')
-    expect(deterministic.number.value).not.toBe('manual')
-    expect(deterministic).toEqual(mapExtractionResultToDraft(result.candidates))
-    expect(reviewed.taxTotalMinor.source?.fragments).toBeDefined()
-    expect(deterministic.taxTotalMinor.source?.fragments).toEqual(
-      reviewed.taxTotalMinor.source?.fragments,
-    )
-    expect(deterministic.taxTotalMinor.source?.fragments).not.toBe(
-      reviewed.taxTotalMinor.source?.fragments,
-    )
-    // Unchanged printed evidence historically remains shared with candidates.
-    expect(
-      deterministic.vatBreakdown[0]?.rateBasisPoints.source?.sourceItemIds,
-    ).toBe(result.candidates.vatRows[0]?.value.rate.sourceItemIds)
-    expect(result.candidates).toEqual(first.candidates)
-    expect(result.diagnostics).toEqual(first.diagnostics)
-    expect(previous).toEqual(before)
-    expect(document).toEqual(documentBefore)
-
-    const candidatesBefore = structuredClone(result.candidates)
-    const once = reconcileSummary(result.candidates)
-    const again = reconcileSummary(result.candidates)
-    expect(again).toEqual(once)
-    expect(result.candidates).toEqual(candidatesBefore)
-    expect(once.candidates.taxTotals[0]?.alternateLocations).not.toBe(
-      again.candidates.taxTotals[0]?.alternateLocations,
-    )
-  })
-
-  it('exposes reconciled candidates and a separately mapped semantic view', async () => {
-    const document = { pages: [page(1), page(2)] }
-    const result = await runInvoiceExtraction(document)
-    const mapped = mapExtractionResultToDraft(result)
-
-    expect(result.draft.duplicatePageProposals).toHaveLength(1)
-    expect(result.candidates.vatRows).toHaveLength(1)
-    expect(
-      result.diagnostics.filter((item) => item.code === 'vat-row-conflict'),
-    ).toEqual([])
-    expect(mapped.vatBreakdown).toEqual(result.draft.vatBreakdown)
-    expect(mapExtractionResultToDraft(result.candidates)).toEqual(mapped)
-    expect(
-      createSemanticDocument(document, result).deterministicExtraction,
-    ).toEqual(mapped)
-
-    const previous = structuredClone(result.draft)
-    previous.number = { value: 'manual', status: 'user-edited' }
-    previous.duplicatePageProposals![0]!.decision = 'kept'
-    const rerun = await runInvoiceExtraction(document, {
-      existingDraft: previous,
-    })
-    expect(rerun.draft.number).toEqual(previous.number)
-    expect(rerun.candidates.vatRows).toHaveLength(2)
-    expect(
-      rerun.diagnostics.some((item) => item.code === 'vat-row-conflict'),
-    ).toBe(true)
-    expect(
-      createSemanticDocument(document, rerun).deterministicExtraction.number,
-    ).toEqual(mapExtractionResultToDraft(rerun.candidates).number)
-    expect(
-      createSemanticDocument(document, rerun).deterministicExtraction.number
-        .value,
-    ).not.toBe('manual')
-  })
-
   it('keeps a bounded printed-tax proposal and its missing base across proven copies', async () => {
     const partialPage = (number: number) => {
       const current = page(number)

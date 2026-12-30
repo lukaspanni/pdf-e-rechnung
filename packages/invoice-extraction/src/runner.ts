@@ -97,6 +97,7 @@ export async function runInvoiceExtraction(
     identity && options.existingDraft?.documentIdentity === identity
       ? options.existingDraft
       : undefined
+  const sameDocument = Boolean(existingDraft?.documentIdentity === identity)
   const diagnostics: Array<ExtractionDiagnostic> = []
   const candidates = emptyInvoiceCandidates()
   const append = (
@@ -165,7 +166,7 @@ export async function runInvoiceExtraction(
   const provisionalDraft = mapReconciledSummaryToDraft(
     reconcileSummary(candidates),
     existingDraft,
-    Boolean(existingDraft?.documentIdentity === identity),
+    sameDocument,
   )
   const copies = proposePageCopies(context, provisionalDraft, existingDraft)
   candidates.vatRows = candidates.vatRows.map((row) => {
@@ -193,7 +194,7 @@ export async function runInvoiceExtraction(
   let draft = mapReconciledSummaryToDraft(
     mappingSummary,
     existingDraft,
-    Boolean(existingDraft?.documentIdentity === identity),
+    sameDocument,
   )
   if (identity) draft.documentIdentity = identity
   if (identity && context.document.sourcePdf && identity.startsWith('sha256:'))
