@@ -1,4 +1,4 @@
-export type UnitCodeOption = {
+type UnitCodeOption = {
   code: string
   label: string
 }

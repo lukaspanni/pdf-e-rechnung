@@ -17,8 +17,6 @@ import type {
 import { Button } from '@/components/ui/button'
 
 export type {
-  SellerProfileSaveChoice,
-  SellerProfileSaveConfirmation,
   SellerProfileSaveOutcome,
   SellerProfileSaveRequest,
 } from './invoice-editor-seller-profile-save'
