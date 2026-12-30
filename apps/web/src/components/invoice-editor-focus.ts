@@ -48,6 +48,25 @@ function focusScrollDelta({
   return Math.min(maxDelta, Math.max(minDelta, region.top - safeTop))
 }
 
+function boundedFocusScrollDelta(
+  bounds: DOMRect,
+  toolbarBottom: number,
+  region: HTMLElement,
+  target: HTMLElement,
+): number {
+  const safeTop = Math.min(
+    bounds.bottom - scrollMargin,
+    Math.max(bounds.top + scrollMargin, toolbarBottom + scrollMargin),
+  )
+  const safeBottom = Math.max(safeTop, bounds.bottom - scrollMargin)
+  return focusScrollDelta({
+    region: region.getBoundingClientRect(),
+    target: target.getBoundingClientRect(),
+    safeTop,
+    safeBottom,
+  })
+}
+
 function scrollWindowIfNeeded(
   region: HTMLElement,
   target: HTMLElement,
@@ -58,17 +77,12 @@ function scrollWindowIfNeeded(
 
   const bounds = new DOMRect(0, 0, window.innerWidth, window.innerHeight)
   const toolbarBottom = toolbar?.getBoundingClientRect().bottom ?? bounds.top
-  const safeTop = Math.min(
-    bounds.bottom - scrollMargin,
-    Math.max(bounds.top + scrollMargin, toolbarBottom + scrollMargin),
+  const scrollDelta = boundedFocusScrollDelta(
+    bounds,
+    toolbarBottom,
+    region,
+    target,
   )
-  const safeBottom = Math.max(safeTop, bounds.bottom - scrollMargin)
-  const scrollDelta = focusScrollDelta({
-    region: region.getBoundingClientRect(),
-    target: target.getBoundingClientRect(),
-    safeTop,
-    safeBottom,
-  })
   if (scrollDelta) window.scrollBy(0, scrollDelta)
 }
 
@@ -86,17 +100,12 @@ export function focusReviewTarget(target: HTMLElement): void {
       toolbar && container.contains(toolbar)
         ? toolbar.getBoundingClientRect().bottom
         : bounds.top
-    const safeTop = Math.min(
-      bounds.bottom - scrollMargin,
-      Math.max(bounds.top + scrollMargin, toolbarBottom + scrollMargin),
+    const scrollDelta = boundedFocusScrollDelta(
+      bounds,
+      toolbarBottom,
+      region,
+      target,
     )
-    const safeBottom = Math.max(safeTop, bounds.bottom - scrollMargin)
-    const scrollDelta = focusScrollDelta({
-      region: region.getBoundingClientRect(),
-      target: target.getBoundingClientRect(),
-      safeTop,
-      safeBottom,
-    })
 
     if (scrollDelta) container.scrollTop += scrollDelta
   }

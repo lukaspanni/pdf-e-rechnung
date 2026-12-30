@@ -13,13 +13,17 @@ export function isArticleHeader(text: string): boolean {
   ].includes(normalizeHeader(text))
 }
 
-/** Numeric and mixed product codes are strings: leading zeroes are significant. */
-export function isArticleCode(text: string): boolean {
-  const tokens = text
+function articleCodeTokens(text: string): Array<string> {
+  return text
     .trim()
     .replace(/\s*([.\-‐‑‒–—−])\s*/gu, '$1')
     .split(/\s+/)
     .filter(Boolean)
+}
+
+/** Numeric and mixed product codes are strings: leading zeroes are significant. */
+export function isArticleCode(text: string): boolean {
+  const tokens = articleCodeTokens(text)
   return (
     tokens.length > 0 &&
     tokens.every(
@@ -42,11 +46,7 @@ function isAmbiguousNumericToken(token: string): boolean {
 }
 
 export function isAmbiguousArticleCode(text: string): boolean {
-  const tokens = text
-    .trim()
-    .replace(/\s*([.\-‐‑‒–—−])\s*/gu, '$1')
-    .split(/\s+/)
-    .filter(Boolean)
+  const tokens = articleCodeTokens(text)
   return (
     tokens.length > 0 &&
     tokens.every(

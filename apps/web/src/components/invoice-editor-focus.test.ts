@@ -25,6 +25,29 @@ afterEach(() => {
 })
 
 describe('review focus scrolling', () => {
+  it('does not scroll a field exactly within the safe boundaries', () => {
+    const aside = document.createElement('aside')
+    const toolbar = document.createElement('div')
+    toolbar.id = 'invoice-review-global'
+    const field = document.createElement('div')
+    field.setAttribute('data-invoice-field', '')
+    const input = document.createElement('input')
+    field.append(input)
+    aside.append(toolbar, field)
+    document.body.append(aside)
+    makeScrollport(aside, { clientHeight: 200, scrollHeight: 1000 })
+    aside.scrollTop = 50
+
+    vi.spyOn(aside, 'getBoundingClientRect').mockReturnValue(rect(0, 200))
+    vi.spyOn(toolbar, 'getBoundingClientRect').mockReturnValue(rect(0, 80))
+    vi.spyOn(field, 'getBoundingClientRect').mockReturnValue(rect(88, 192))
+
+    focusReviewTarget(input)
+
+    expect(input).toHaveFocus()
+    expect(aside.scrollTop).toBe(50)
+  })
+
   it('accounts for the current wrapped toolbar height', () => {
     const aside = document.createElement('aside')
     const toolbar = document.createElement('div')
