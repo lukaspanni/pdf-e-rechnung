@@ -15,7 +15,6 @@ import {
   extractHeaderlessRows,
 } from './headerless-lines'
 import { defaultLineItemHeaderProfiles } from './table-profiles'
-import { orderLines } from './table-ownership'
 import {
   ambiguousArticleCodeText,
   articleCodeText,
@@ -411,7 +410,27 @@ export function extractTableLines(
       profiles,
       positionTables.pages,
     )
-    return orderLines(context, [...positionTables.lines, ...rest])
+    const pageOrder = new Map(
+      context.pages.map((page, index) => [page.number, index]),
+    )
+    const itemsByPage = new Map(
+      context.pages.map((page) => [
+        page.number,
+        new Map(page.textItems.map((item) => [item.id, item])),
+      ]),
+    )
+    const y = (line: ExtractedValue<ExtractedLine>) =>
+      Math.max(
+        ...line.sourceItemIds.flatMap(
+          (id) => itemsByPage.get(line.page)?.get(id)?.boundingBox?.y ?? [],
+        ),
+        -Infinity,
+      )
+    return [...positionTables.lines, ...rest].sort(
+      (a, b) =>
+        (pageOrder.get(a.page) ?? 0) - (pageOrder.get(b.page) ?? 0) ||
+        y(b) - y(a),
+    )
   }
   return extractProfileTables(context, options, profiles, new Set())
 }

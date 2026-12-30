@@ -7,7 +7,7 @@ import {
 import { hasSectionLabel } from './table-sections'
 import { amountMinor } from './table-values'
 import type { DocumentPage, DocumentTextItem } from '@app/pdf-core'
-import type { ExtractionContext, ExtractionLine } from './context'
+import type { ExtractionContext } from './context'
 import type { ExtractedLine, ExtractedValue } from './line-items'
 
 /** Require two aligned rows, or alignment with an established prior-page table. */
@@ -15,11 +15,8 @@ export function extractHeaderlessRows(
   page: DocumentPage,
   context: ExtractionContext,
   previous?: ExtractedValue<ExtractedLine>,
-  region: ReadonlyArray<ExtractionLine> = context.lines.filter(
-    (line) => line.page === page.number,
-  ),
 ): Array<ExtractedValue<ExtractedLine>> {
-  const allRows = region.filter((line) => line.page === page.number)
+  const allRows = context.lines.filter((line) => line.page === page.number)
   const boundary = allRows.findIndex(hasSectionLabel)
   const rows = allRows.slice(0, boundary < 0 ? undefined : boundary)
   const money = rows.map((line) => ({

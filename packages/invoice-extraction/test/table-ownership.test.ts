@@ -3,7 +3,6 @@ import { editDraftField } from '@app/invoice-core'
 import { runInvoiceExtraction } from '../src/runner'
 import { createExtractionContext } from '../src/context'
 import { extractTableLines } from '../src/line-items'
-import { tableIntervals } from '../src/table-ownership'
 
 const cell = (id: string, text: string, x: number, y: number, width = 25) => ({
   id,
@@ -41,7 +40,7 @@ const position = [
   cell('total3', '4.00', 470, 680),
 ]
 
-describe('bounded table ownership', () => {
+describe('conservative headed table extraction', () => {
   it('retains reviewed headed evidence on rerun without inventing prefix rows', async () => {
     const document = {
       pages: [{ number: 1, textItems: [...prefix, ...profile] }],
@@ -176,40 +175,6 @@ describe('bounded table ownership', () => {
     expect(
       result.candidates.lines.map((line) => line.value.description),
     ).toEqual(['Third work'])
-  })
-
-  it('keeps page-qualified ownership and marks post-boundary material unknown', () => {
-    const context = createExtractionContext({
-      pages: [
-        {
-          number: 1,
-          textItems: [
-            ...prefix,
-            ...profile,
-            cell('end', 'Nettosumme', 20, 640),
-          ],
-        },
-        { number: 2, textItems: [cell('d1', 'Other', 20, 700)] },
-      ],
-    })
-    const intervals = tableIntervals(
-      1,
-      context.lines,
-      (line) => line.items.some((item) => item.id === 'hd'),
-      new Set(),
-    )
-    expect(intervals.map((interval) => [interval.page, interval.kind])).toEqual(
-      [
-        [1, 'unowned'],
-        [1, 'headed'],
-        [1, 'unknown'],
-      ],
-    )
-    expect(
-      intervals
-        .flatMap((interval) => interval.lines)
-        .every((line) => line.page === 1),
-    ).toBe(true)
   })
 
   it('does not reclassify a later-page inherited table prefix as headerless', async () => {
