@@ -6,7 +6,11 @@ import {
   validateInvoiceDraft,
   verifyInvoiceDraft,
 } from '@app/invoice-core'
-import { mapExtractionResultToDraft, runInvoiceExtraction } from '../src'
+import {
+  createSemanticDocument,
+  mapExtractionResultToDraft,
+  runInvoiceExtraction,
+} from '../src'
 import type { DocumentModel, DocumentTextItem } from '@app/pdf-core'
 
 const cell = (
@@ -54,6 +58,42 @@ function page(
 }
 
 describe('full-page VAT copy association', () => {
+  it('exposes reconciled candidates and a separately mapped semantic view', async () => {
+    const document = { pages: [page(1), page(2)] }
+    const result = await runInvoiceExtraction(document)
+    const mapped = mapExtractionResultToDraft(result)
+
+    expect(result.draft.duplicatePageProposals).toHaveLength(1)
+    expect(result.candidates.vatRows).toHaveLength(1)
+    expect(
+      result.diagnostics.filter((item) => item.code === 'vat-row-conflict'),
+    ).toEqual([])
+    expect(mapped.vatBreakdown).toEqual(result.draft.vatBreakdown)
+    expect(mapExtractionResultToDraft(result.candidates)).toEqual(mapped)
+    expect(
+      createSemanticDocument(document, result).deterministicExtraction,
+    ).toEqual(mapped)
+
+    const previous = structuredClone(result.draft)
+    previous.number = { value: 'manual', status: 'user-edited' }
+    previous.duplicatePageProposals![0]!.decision = 'kept'
+    const rerun = await runInvoiceExtraction(document, {
+      existingDraft: previous,
+    })
+    expect(rerun.draft.number).toEqual(previous.number)
+    expect(rerun.candidates.vatRows).toHaveLength(2)
+    expect(
+      rerun.diagnostics.some((item) => item.code === 'vat-row-conflict'),
+    ).toBe(true)
+    expect(
+      createSemanticDocument(document, rerun).deterministicExtraction.number,
+    ).toEqual(mapExtractionResultToDraft(rerun.candidates).number)
+    expect(
+      createSemanticDocument(document, rerun).deterministicExtraction.number
+        .value,
+    ).not.toBe('manual')
+  })
+
   it('keeps a bounded printed-tax proposal and its missing base across proven copies', async () => {
     const partialPage = (number: number) => {
       const current = page(number)

@@ -131,7 +131,17 @@ export function createSemanticDocument(
   document: DocumentModel,
   deterministic: ExtractionRunResult,
 ): SemanticDocument {
-  const draft = mapExtractionResultToDraft(deterministic)
+  return createSemanticDocumentFromDraft(
+    document,
+    mapExtractionResultToDraft(deterministic),
+  )
+}
+
+/** Internal entry point for a caller that already owns deterministic mapping. */
+export function createSemanticDocumentFromDraft(
+  document: DocumentModel,
+  draft: InvoiceDraft,
+): SemanticDocument {
   return {
     deterministicExtraction: draft,
     pages: document.pages.map((page) => {

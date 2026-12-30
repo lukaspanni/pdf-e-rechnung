@@ -14,13 +14,13 @@ import {
   mergeEquivalentCandidates,
   rankCandidates,
 } from './candidate-tools'
-import { mapExtractionResultToDraft } from './draft'
+import { mapReconciledSummaryToDraft } from './draft'
 import { proposePageCopies } from './page-copies'
 import { extractSummaryCandidates } from './summary-fields'
 import { reconcileSummary } from './summary-reconciliation'
 import {
   createMockSemanticPlugin,
-  createSemanticDocument,
+  createSemanticDocumentFromDraft,
   mergeSemanticResult,
   semanticExtractionResultSchema,
 } from './semantic'
@@ -161,10 +161,9 @@ export async function runInvoiceExtraction(
 
   // Page-copy evidence must exist before VAT rows are deduplicated. The
   // provisional draft supplies the line occurrences used for copy detection.
-  // Mapping also reconciles summary evidence; the copy annotations below are
-  // applied to the original candidates before the authoritative reconciliation.
-  const provisionalDraft = mapExtractionResultToDraft(
-    { candidates, diagnostics },
+  // This provisional reconciliation never replaces the raw VAT candidates.
+  const provisionalDraft = mapReconciledSummaryToDraft(
+    reconcileSummary(candidates),
     existingDraft,
     Boolean(existingDraft?.documentIdentity === identity),
   )
@@ -188,8 +187,11 @@ export async function runInvoiceExtraction(
   diagnostics.push(...reconciled.diagnostics)
 
   // Reviewer decisions take precedence over extraction once, before semantic enrichment.
-  let draft = mapExtractionResultToDraft(
-    { candidates, diagnostics },
+  // Preserve the public mapper's reconciliation pass for draft mapping.
+  // Its diagnostics were historically not emitted by that mapper.
+  const mappingSummary = reconcileSummary(candidates)
+  let draft = mapReconciledSummaryToDraft(
+    mappingSummary,
     existingDraft,
     Boolean(existingDraft?.documentIdentity === identity),
   )
@@ -239,10 +241,10 @@ export async function runInvoiceExtraction(
   if (copies.length) draft.duplicatePageProposals = copies
   // Semantic enrichment sees the reconciled draft and complete diagnostics.
   const sourceDocument = context.document
-  const semanticDocument = createSemanticDocument(sourceDocument, {
-    candidates,
-    diagnostics,
-  })
+  const semanticDocument = createSemanticDocumentFromDraft(
+    sourceDocument,
+    mapReconciledSummaryToDraft(mappingSummary),
+  )
   const semanticContext = {
     ...context,
     phase: 'semantic' as const,
