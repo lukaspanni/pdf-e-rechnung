@@ -113,6 +113,9 @@ describe('IndexedDB recipient repository', () => {
       request.result.createObjectStore('recipients', { keyPath: 'id' })
       request.result.createObjectStore('lineItems', { keyPath: 'id' })
       request.transaction!.objectStore('recipients').add(recipient)
+      request
+        .transaction!.objectStore('lineItems')
+        .add({ id: 'item', description: 'Preserved' })
     }
     const old = await new Promise<IDBDatabase>((resolve, reject) => {
       request.onsuccess = () => resolve(request.result)
@@ -123,6 +126,11 @@ describe('IndexedDB recipient repository', () => {
     const snapshots = await listRecipients(upgraded)
     expect(snapshots).toMatchObject([recipient])
     expect(snapshots[0]?.revision).toBeTruthy()
+    const item = await upgraded.transaction(['lineItems'], 'readonly', (tx) => {
+      const itemRequest = tx.objectStore('lineItems').get('item')
+      return () => itemRequest.result
+    })
+    expect(item).toEqual({ id: 'item', description: 'Preserved' })
     const obsolete = indexedDB.open('pdf-e-rechnung', 2)
     await expect(
       new Promise((resolve, reject) => {
@@ -130,6 +138,42 @@ describe('IndexedDB recipient repository', () => {
         obsolete.onerror = () => reject(obsolete.error)
       }),
     ).rejects.toMatchObject({ name: 'VersionError' })
+  })
+
+  it('upgrades version 1 while retaining recipients and metadata and creating line items', async () => {
+    const request = indexedDB.open('pdf-e-rechnung', 1)
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore('metadata')
+      request.result.createObjectStore('recipients', { keyPath: 'id' })
+      request.transaction!.objectStore('metadata').put('retained', 'legacy-key')
+      request.transaction!.objectStore('recipients').add(recipient)
+    }
+    const old = await new Promise<IDBDatabase>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    old.close()
+    const upgraded = await open()
+    expect(await listRecipients(upgraded)).toMatchObject([recipient])
+    const state = await upgraded.transaction(
+      ['metadata', 'lineItems'],
+      'readwrite',
+      (tx) => {
+        const legacy = tx.objectStore('metadata').get('legacy-key')
+        tx.objectStore('lineItems').add({ id: 'item', description: 'New' })
+        return () => legacy.result
+      },
+    )
+    expect(state).toBe('retained')
+    const items = await upgraded.transaction(
+      ['lineItems'],
+      'readonly',
+      (tx) => {
+        const itemRequest = tx.objectStore('lineItems').getAll()
+        return () => itemRequest.result
+      },
+    )
+    expect(items).toEqual([{ id: 'item', description: 'New' }])
   })
 
   it('does not commit queued writes after a thrown work callback or abort', async () => {

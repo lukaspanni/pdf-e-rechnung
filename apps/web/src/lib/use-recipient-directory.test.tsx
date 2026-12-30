@@ -115,6 +115,73 @@ describe('recipient database state', () => {
     unmount()
   })
 
+  it('allows immediate deletion using the initial database revision while refresh is delayed', async () => {
+    const db = await openAppDatabase()
+    await importSelectedRecipients(db, [existing])
+    const actual = repository.listRecipients
+    const delayed = new Promise<Array<Recipient>>(() => {})
+    const spy = vi
+      .spyOn(repository, 'listRecipients')
+      .mockImplementationOnce(actual)
+      .mockImplementationOnce(() => delayed)
+    const { result, unmount } = renderHook(() => useRecipientDirectory())
+    await waitFor(() => {
+      expect(result.current.busy).toBe(false)
+      expect(spy).toHaveBeenCalledTimes(2)
+    })
+    const snapshot = result.current.recipients[0]!
+    expect(snapshot.revision).toBe((await actual(db))[0]?.revision)
+    await act(async () => {
+      expect(await result.current.remove(snapshot)).toBe(true)
+    })
+    expect(await actual(db)).toEqual([])
+    unmount()
+    db.close()
+  })
+
+  it('reports a committed import and broadcasts even when its subsequent read fails', async () => {
+    const postMessage = vi.fn()
+    vi.stubGlobal(
+      'BroadcastChannel',
+      class {
+        onmessage: (() => void) | null = null
+        postMessage = postMessage
+        close() {}
+      },
+    )
+    const text = JSON.stringify({ version: 1, recipients: [existing] })
+    vi.stubGlobal('localStorage', { getItem: () => text })
+    const actual = repository.listRecipients
+    const listSpy = vi.spyOn(repository, 'listRecipients')
+    const { result, unmount } = renderHook(() => useRecipientDirectory())
+    await waitFor(() => {
+      expect(result.current.busy).toBe(false)
+      expect(listSpy.mock.calls.length).toBeGreaterThanOrEqual(2)
+    })
+    await act(async () => {
+      await listSpy.mock.results[1]?.value
+    })
+    listSpy.mockRejectedValueOnce(new DatabaseError('aborted'))
+    await act(async () => {
+      expect(
+        await result.current.importLegacy(
+          [existing.id],
+          result.current.legacy.revision,
+        ),
+      ).toBe(true)
+    })
+    expect(postMessage).toHaveBeenCalledWith('recipients-changed')
+    expect(result.current.problem).toMatch(/Import wurde gespeichert/)
+    expect(result.current.problem).not.toMatch(
+      /Datenbank und die alte Kopie wurden nicht verändert/,
+    )
+    const db = await openAppDatabase()
+    expect(await actual(db)).toMatchObject([existing])
+    expect(result.current.recipients).toMatchObject([existing])
+    db.close()
+    unmount()
+  })
+
   it('never deletes a legacy copy if migration fails', async () => {
     const removeItem = vi.fn()
     vi.stubGlobal('localStorage', { getItem: () => '{', removeItem })

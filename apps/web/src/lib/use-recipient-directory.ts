@@ -141,8 +141,7 @@ export function useRecipientDirectory() {
         db.current = connection
         const next = await listRecipients(connection)
         if (isActive() && !memory.current) {
-          const revision = crypto.randomUUID()
-          setRecords(next.map((item) => ({ ...item, revision })))
+          setRecords(next)
         }
       } catch (error) {
         connection?.close()
@@ -287,18 +286,29 @@ export function useRecipientDirectory() {
         selected,
         () => readLegacy() === source,
       )
-      const current = await listRecipients(connection)
-      current.sort(
-        (a, b) =>
-          imported.findIndex((item) => item.id === a.id) -
-          imported.findIndex((item) => item.id === b.id),
-      )
-      setRecords(current)
-      setLegacyProblem(null)
       try {
         channel.current?.postMessage('recipients-changed')
       } catch {
         /* focus refresh remains available */
+      }
+      try {
+        const current = await listRecipients(connection)
+        current.sort(
+          (a, b) =>
+            imported.findIndex((item) => item.id === a.id) -
+            imported.findIndex((item) => item.id === b.id),
+        )
+        setRecords(current)
+        setLegacyProblem(null)
+      } catch {
+        const memoryRevision = crypto.randomUUID()
+        setRecords(
+          imported.map((item) => ({ ...item, revision: memoryRevision })),
+        )
+        memory.current = true
+        setLegacyProblem(
+          'Der Import wurde gespeichert, aber das Verzeichnis konnte nicht erneut gelesen werden. Bitte die Seite neu laden; weitere Änderungen gelten nur in diesem Fenster.',
+        )
       }
       return true
     } catch (error) {
