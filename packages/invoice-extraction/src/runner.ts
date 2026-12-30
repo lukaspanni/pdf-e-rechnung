@@ -14,13 +14,13 @@ import {
   mergeEquivalentCandidates,
   rankCandidates,
 } from './candidate-tools'
-import { mapExtractionResultToDraft } from './draft'
+import { mapReconciledSummaryToDraft } from './draft'
 import { proposePageCopies } from './page-copies'
 import { extractSummaryCandidates } from './summary-fields'
 import { reconcileSummary } from './summary-reconciliation'
 import {
   createMockSemanticPlugin,
-  createSemanticDocument,
+  createSemanticDocumentFromDraft,
   mergeSemanticResult,
   semanticExtractionResultSchema,
 } from './semantic'
@@ -97,6 +97,7 @@ export async function runInvoiceExtraction(
     identity && options.existingDraft?.documentIdentity === identity
       ? options.existingDraft
       : undefined
+  const sameDocument = Boolean(existingDraft?.documentIdentity === identity)
   const diagnostics: Array<ExtractionDiagnostic> = []
   const candidates = emptyInvoiceCandidates()
   const append = (
@@ -161,12 +162,11 @@ export async function runInvoiceExtraction(
 
   // Page-copy evidence must exist before VAT rows are deduplicated. The
   // provisional draft supplies the line occurrences used for copy detection.
-  // Mapping also reconciles summary evidence; the copy annotations below are
-  // applied to the original candidates before the authoritative reconciliation.
-  const provisionalDraft = mapExtractionResultToDraft(
-    { candidates, diagnostics },
+  // This provisional reconciliation never replaces the raw VAT candidates.
+  const provisionalDraft = mapReconciledSummaryToDraft(
+    reconcileSummary(candidates),
     existingDraft,
-    Boolean(existingDraft?.documentIdentity === identity),
+    sameDocument,
   )
   const copies = proposePageCopies(context, provisionalDraft, existingDraft)
   candidates.vatRows = candidates.vatRows.map((row) => {
@@ -188,10 +188,13 @@ export async function runInvoiceExtraction(
   diagnostics.push(...reconciled.diagnostics)
 
   // Reviewer decisions take precedence over extraction once, before semantic enrichment.
-  let draft = mapExtractionResultToDraft(
-    { candidates, diagnostics },
+  // Preserve the public mapper's reconciliation pass for draft mapping.
+  // Its diagnostics were historically not emitted by that mapper.
+  const mappingSummary = reconcileSummary(candidates)
+  let draft = mapReconciledSummaryToDraft(
+    mappingSummary,
     existingDraft,
-    Boolean(existingDraft?.documentIdentity === identity),
+    sameDocument,
   )
   if (identity) draft.documentIdentity = identity
   if (identity && context.document.sourcePdf && identity.startsWith('sha256:'))
@@ -237,12 +240,13 @@ export async function runInvoiceExtraction(
       })
   }
   if (copies.length) draft.duplicatePageProposals = copies
-  // Semantic enrichment sees the reconciled draft and complete diagnostics.
+  // The semantic plug-in receives both the reviewed draft and an independently
+  // reconciled deterministic view; diagnostics remain on the run result.
   const sourceDocument = context.document
-  const semanticDocument = createSemanticDocument(sourceDocument, {
-    candidates,
-    diagnostics,
-  })
+  const semanticDocument = createSemanticDocumentFromDraft(
+    sourceDocument,
+    mapReconciledSummaryToDraft(reconcileSummary(candidates)),
+  )
   const semanticContext = {
     ...context,
     phase: 'semantic' as const,

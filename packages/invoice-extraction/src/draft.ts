@@ -47,9 +47,20 @@ export function mapExtractionResultToDraft(
   previous?: InvoiceDraft,
   sameDocument = false,
 ): InvoiceDraft {
-  const candidates = reconcileSummary(
-    'candidates' in result ? result.candidates : result,
-  ).candidates
+  return mapReconciledSummaryToDraft(
+    reconcileSummary('candidates' in result ? result.candidates : result),
+    previous,
+    sameDocument,
+  )
+}
+
+/** Internal mapping boundary: the caller owns summary reconciliation. */
+export function mapReconciledSummaryToDraft(
+  summary: ReturnType<typeof reconcileSummary>,
+  previous?: InvoiceDraft,
+  sameDocument = false,
+): InvoiceDraft {
+  const { candidates } = summary
   const draft = createInvoiceDraft()
   draft.number = field(candidates.invoiceNumbers[0])
   draft.issueDate = fieldWithAlternatives(candidates.dates)
