@@ -239,11 +239,12 @@ export async function runInvoiceExtraction(
       })
   }
   if (copies.length) draft.duplicatePageProposals = copies
-  // Semantic enrichment sees the reconciled draft and complete diagnostics.
+  // The semantic plug-in receives both the reviewed draft and an independently
+  // reconciled deterministic view; diagnostics remain on the run result.
   const sourceDocument = context.document
   const semanticDocument = createSemanticDocumentFromDraft(
     sourceDocument,
-    mapReconciledSummaryToDraft(mappingSummary),
+    mapReconciledSummaryToDraft(reconcileSummary(candidates)),
   )
   const semanticContext = {
     ...context,
