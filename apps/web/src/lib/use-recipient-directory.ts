@@ -141,7 +141,8 @@ export function useRecipientDirectory() {
         db.current = connection
         const next = await listRecipients(connection)
         if (isActive() && !memory.current) {
-          setRecords(next)
+          const revision = crypto.randomUUID()
+          setRecords(next.map((item) => ({ ...item, revision })))
         }
       } catch (error) {
         connection?.close()
@@ -171,7 +172,7 @@ export function useRecipientDirectory() {
 
   async function mutate(
     kind: 'add' | 'delete',
-    value: Recipient | string,
+    value: Recipient,
   ): Promise<boolean> {
     if (locked.current) return false
     locked.current = true
@@ -179,24 +180,36 @@ export function useRecipientDirectory() {
     sequence.current += 1
     const before = records.current
     const next =
-      kind === 'add' && typeof value !== 'string'
+      kind === 'add'
         ? [...before, value]
-        : before.filter((item) => item.id !== value)
+        : before.filter((item) => item.id !== value.id)
     if (
-      kind === 'add' &&
-      typeof value !== 'string' &&
-      before.some((item) => sameRecipient(item, value))
+      kind === 'delete' &&
+      !before.some(
+        (item) =>
+          item.id === value.id &&
+          item.revision === value.revision &&
+          JSON.stringify(item) === JSON.stringify(value),
+      )
     ) {
+      locked.current = false
+      setBusy(false)
+      return false
+    }
+    if (kind === 'add' && before.some((item) => sameRecipient(item, value))) {
       locked.current = false
       setBusy(false)
       return false
     }
     try {
       if (!memory.current && db.current) {
-        if (kind === 'add' && typeof value !== 'string')
-          await addRecipient(db.current, value)
-        else if (typeof value === 'string')
-          await deleteRecipient(db.current, value)
+        if (kind === 'add') await addRecipient(db.current, value)
+        else if (!(await deleteRecipient(db.current, value))) {
+          setProblem(
+            'Das Verzeichnis wurde geändert. Bitte den Empfänger erneut auswählen.',
+          )
+          return false
+        }
         try {
           channel.current?.postMessage('recipients-changed')
         } catch {
@@ -209,7 +222,10 @@ export function useRecipientDirectory() {
           memory.current = true
           setProblem(problemText(error))
         }
-      } else setRecords(next)
+      } else {
+        const revision = crypto.randomUUID()
+        setRecords(next.map((item) => ({ ...item, revision })))
+      }
       return true
     } catch (error) {
       if (error instanceof RecipientStoreError && error.code === 'duplicate') {
@@ -220,7 +236,8 @@ export function useRecipientDirectory() {
       }
       memory.current = true
       setProblem(problemText(error))
-      setRecords(next)
+      const revision = crypto.randomUUID()
+      setRecords(next.map((item) => ({ ...item, revision })))
       return true
     } finally {
       locked.current = false
@@ -265,12 +282,18 @@ export function useRecipientDirectory() {
     sequence.current += 1
     try {
       const source = legacyBytes.current
-      const next = await importSelectedRecipients(
+      const imported = await importSelectedRecipients(
         connection,
         selected,
         () => readLegacy() === source,
       )
-      setRecords(next)
+      const current = await listRecipients(connection)
+      current.sort(
+        (a, b) =>
+          imported.findIndex((item) => item.id === a.id) -
+          imported.findIndex((item) => item.id === b.id),
+      )
+      setRecords(current)
       setLegacyProblem(null)
       try {
         channel.current?.postMessage('recipients-changed')
@@ -305,6 +328,6 @@ export function useRecipientDirectory() {
     legacyAvailable: !memory.current && !busy,
     importLegacy,
     add: (value: Recipient) => mutate('add', value),
-    remove: (id: string) => mutate('delete', id),
+    remove: (value: Recipient) => mutate('delete', value),
   }
 }

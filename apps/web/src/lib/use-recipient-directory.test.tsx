@@ -46,9 +46,9 @@ describe('recipient database state', () => {
       await result.current.add(other)
     })
     act(() => window.dispatchEvent(new Event('focus')))
-    expect(result.current.recipients).toEqual([other])
+    expect(result.current.recipients).toMatchObject([other])
     const recovered = await openAppDatabase()
-    expect(await listRecipients(recovered)).toEqual([existing])
+    expect(await listRecipients(recovered)).toMatchObject([existing])
     recovered.close()
     unmount()
   })
@@ -69,7 +69,7 @@ describe('recipient database state', () => {
     })
     act(() => window.dispatchEvent(new Event('focus')))
     const recovered = await openAppDatabase()
-    expect(await listRecipients(recovered)).toEqual([existing])
+    expect(await listRecipients(recovered)).toMatchObject([existing])
     recovered.close()
     unmount()
   })
@@ -92,7 +92,7 @@ describe('recipient database state', () => {
     })
     const db = await openAppDatabase()
     expect(await listRecipients(db)).toEqual([])
-    expect(result.current.recipients).toEqual([existing, other])
+    expect(result.current.recipients).toMatchObject([existing, other])
     db.close()
     unmount()
   })
@@ -109,7 +109,7 @@ describe('recipient database state', () => {
     })
     const { result, unmount } = renderHook(() => useRecipientDirectory())
     await waitFor(() => expect(result.current.busy).toBe(false))
-    expect(result.current.recipients).toEqual([existing])
+    expect(result.current.recipients).toMatchObject([existing])
     expect(result.current.problem).toMatch(/alte Browser-Kopie/)
     expect(result.current.legacy.kind).toBe('none')
     unmount()
@@ -146,11 +146,11 @@ describe('recipient database state', () => {
     await act(async () => {
       expect(await result.current.importLegacy([other.id], revision)).toBe(true)
     })
-    expect(result.current.recipients).toEqual([other])
+    expect(result.current.recipients).toMatchObject([other])
     text = JSON.stringify({ version: 1, recipients: [existing] })
     act(() => window.dispatchEvent(new Event('focus')))
     expect(result.current.legacy.revision).not.toBe(revision)
-    expect(result.current.recipients).toEqual([other])
+    expect(result.current.recipients).toMatchObject([other])
     await act(async () => {
       expect(
         await result.current.importLegacy(
@@ -159,7 +159,7 @@ describe('recipient database state', () => {
         ),
       ).toBe(true)
     })
-    expect(result.current.recipients).toEqual([other, existing])
+    expect(result.current.recipients).toMatchObject([other, existing])
     unmount()
   })
 
@@ -242,7 +242,7 @@ describe('recipient database state', () => {
       )
     })
     await act(async () => {
-      await first.result.current.remove(existing.id)
+      await first.result.current.remove(first.result.current.recipients[0]!)
     })
     first.unmount()
     await new Promise<void>((resolve, reject) => {
@@ -271,7 +271,7 @@ describe('recipient database state', () => {
     })
     act(() => window.dispatchEvent(new Event('focus')))
     await waitFor(() =>
-      expect(second.result.current.recipients).toEqual([existing]),
+      expect(second.result.current.recipients).toMatchObject([existing]),
     )
     first.unmount()
     second.unmount()

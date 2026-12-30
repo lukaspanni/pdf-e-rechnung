@@ -2,7 +2,9 @@
 
 `database.ts` owns the native IndexedDB name, version and ordered schema
 upgrades. Version 1 creates `metadata` and `recipients`; version 2 adds
-`lineItems` without rewriting or deleting existing records. No invoice archive
+`lineItems` without rewriting or deleting existing records. Version 3 keeps the
+stores unchanged but closes older connections that cannot maintain recipient
+revision metadata. No invoice archive
 or invoice schema is implemented. Add future object stores or indexes in an
 `oldVersion`-guarded upgrade, increment the version, and test upgrades from each
 supported version without deleting existing stores.
@@ -32,6 +34,11 @@ IndexedDB and localStorage cannot be synchronized atomically: a write immediatel
 after that check is reported on the next storage event or focus refresh. Deleting
 a recipient does not delete the retained legacy copy. Previous versions' migration
 metadata is left untouched but does not trigger an automatic import.
+Each recipient-directory write advances a random revision in `metadata` within
+the same transaction. Reads attach this revision to in-memory snapshots; delete
+compares both the snapshot and revision atomically, so even deletion and
+reimport of identical values cannot reuse an old confirmation. Unrelated
+directory changes conservatively require confirmation again.
 
 `invoice-item-repository.ts` stores reusable invoice-line templates separately
 from drafts and exported invoices. Values use the invoice model's net unit-price

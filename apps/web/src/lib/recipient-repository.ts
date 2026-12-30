@@ -17,6 +17,7 @@ export class RecipientStoreError extends Error {
     super('Recipient storage operation failed')
   }
 }
+const revisionKey = 'recipient-directory-revision'
 
 export function readLegacy(): string | null {
   try {
@@ -36,44 +37,49 @@ export async function importSelectedRecipients(
   if (!legacy || !legacy.length) throw new RecipientStoreError('invalid')
   let issue: RecipientStoreIssue | undefined
   try {
-    return await db.transaction(['recipients'], 'readwrite', (tx) => {
-      const store = tx.objectStore('recipients')
-      const all = store.getAll()
-      let result: Array<Recipient> = []
-      all.onsuccess = () => {
-        try {
-          if (!sourceStillCurrent()) {
+    return await db.transaction(
+      ['recipients', 'metadata'],
+      'readwrite',
+      (tx) => {
+        const store = tx.objectStore('recipients')
+        const all = store.getAll()
+        let result: Array<Recipient> = []
+        all.onsuccess = () => {
+          try {
+            if (!sourceStillCurrent()) {
+              issue = 'legacy-changed'
+              tx.abort()
+              return
+            }
+          } catch {
             issue = 'legacy-changed'
             tx.abort()
             return
           }
-        } catch {
-          issue = 'legacy-changed'
-          tx.abort()
-          return
-        }
-        const current = parseRecipientRecords(all.result)
-        if (!current) {
-          issue = 'invalid'
-          tx.abort()
-          return
-        }
-        result = current
-        for (const recipient of legacy) {
-          const sameId = result.find((item) => item.id === recipient.id)
-          if (sameId && !sameRecipient(sameId, recipient)) {
-            issue = 'collision'
+          const current = parseRecipientRecords(all.result)
+          if (!current) {
+            issue = 'invalid'
             tx.abort()
             return
           }
-          if (sameId || result.some((item) => sameRecipient(item, recipient)))
-            continue
-          store.add(recipient)
-          result.push(recipient)
+          result = current
+          for (const recipient of legacy) {
+            const sameId = result.find((item) => item.id === recipient.id)
+            if (sameId && !sameRecipient(sameId, recipient)) {
+              issue = 'collision'
+              tx.abort()
+              return
+            }
+            if (sameId || result.some((item) => sameRecipient(item, recipient)))
+              continue
+            store.add(recipient)
+            result.push(recipient)
+          }
+          tx.objectStore('metadata').put(crypto.randomUUID(), revisionKey)
         }
-      }
-      return () => result
-    })
+        return () => result
+      },
+    )
   } catch (error) {
     if (issue) throw new RecipientStoreError(issue)
     throw error
@@ -83,13 +89,33 @@ export async function importSelectedRecipients(
 export async function listRecipients(
   db: AppDatabase,
 ): Promise<Array<Recipient>> {
-  const values = await db.transaction(['recipients'], 'readonly', (tx) => {
-    const request = tx.objectStore('recipients').getAll()
-    return () => request.result
-  })
+  const { values, revision } = await db.transaction(
+    ['recipients', 'metadata'],
+    'readwrite',
+    (tx) => {
+      const request = tx.objectStore('recipients').getAll()
+      const metadata = tx.objectStore('metadata')
+      const revisionRequest = metadata.get(revisionKey)
+      let snapshotRevision: string | undefined
+      revisionRequest.onsuccess = () => {
+        if (revisionRequest.result === undefined) {
+          snapshotRevision = crypto.randomUUID()
+          metadata.put(snapshotRevision, revisionKey)
+        } else if (
+          typeof revisionRequest.result === 'string' &&
+          revisionRequest.result
+        ) {
+          snapshotRevision = revisionRequest.result
+        } else {
+          tx.abort()
+        }
+      }
+      return () => ({ values: request.result, revision: snapshotRevision })
+    },
+  )
   const parsed = parseRecipientRecords(values)
-  if (!parsed) throw new RecipientStoreError('invalid')
-  return parsed
+  if (!parsed || !revision) throw new RecipientStoreError('invalid')
+  return parsed.map((recipient) => ({ ...recipient, revision }))
 }
 
 export async function addRecipient(
@@ -100,7 +126,7 @@ export async function addRecipient(
     throw new RecipientStoreError('invalid')
   let issue: RecipientStoreIssue | undefined
   try {
-    await db.transaction(['recipients'], 'readwrite', (tx) => {
+    await db.transaction(['recipients', 'metadata'], 'readwrite', (tx) => {
       const store = tx.objectStore('recipients')
       const request = store.getAll()
       request.onsuccess = () => {
@@ -121,6 +147,7 @@ export async function addRecipient(
           return
         }
         store.add(recipient)
+        tx.objectStore('metadata').put(crypto.randomUUID(), revisionKey)
       }
       return () => undefined
     })
@@ -132,10 +159,29 @@ export async function addRecipient(
 
 export async function deleteRecipient(
   db: AppDatabase,
-  id: string,
-): Promise<void> {
-  await db.transaction(['recipients'], 'readwrite', (tx) => {
-    tx.objectStore('recipients').delete(id)
-    return () => undefined
+  expected: Recipient,
+): Promise<boolean> {
+  if (!expected.revision) return false
+  return db.transaction(['recipients', 'metadata'], 'readwrite', (tx) => {
+    const store = tx.objectStore('recipients')
+    const metadata = tx.objectStore('metadata')
+    const revision = metadata.get(revisionKey)
+    const record = store.get(expected.id)
+    let matches = false
+    record.onsuccess = () => {
+      const current = parseRecipientRecords([record.result])?.[0]
+      matches =
+        revision.result === expected.revision &&
+        Boolean(current) &&
+        current?.id === expected.id &&
+        (
+          ['name', 'street', 'postalCode', 'city', 'countryCode'] as const
+        ).every((key) => current[key] === expected[key])
+      if (matches) {
+        store.delete(expected.id)
+        metadata.put(crypto.randomUUID(), revisionKey)
+      }
+    }
+    return () => matches
   })
 }

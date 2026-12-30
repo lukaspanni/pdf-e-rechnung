@@ -1,7 +1,8 @@
 /** The application owns this version. Add ordered, non-destructive upgrades here;
  * feature modules own their records and validate every value read from storage. */
 export const databaseName = 'pdf-e-rechnung'
-export const databaseVersion = 2
+// Version 3 closes older connections that do not maintain recipient revisions.
+export const databaseVersion = 3
 export type DatabaseStore = 'metadata' | 'recipients' | 'lineItems'
 export type DatabaseErrorCode =
   'unavailable' | 'blocked' | 'version-changed' | 'quota' | 'aborted'

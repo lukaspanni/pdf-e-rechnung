@@ -44,7 +44,7 @@ export type RecipientDirectoryProps = {
   legacyChanged: boolean
   legacyAvailable: boolean
   onAdd: (recipient: Recipient) => Promise<boolean>
-  onDelete: (id: string) => Promise<boolean>
+  onDelete: (recipient: Recipient) => Promise<boolean>
   onImportLegacy: (ids: Array<string>, revision: number) => Promise<boolean>
 }
 
@@ -62,6 +62,7 @@ export function RecipientDirectory({
   const [pendingValues, setPendingValues] = useState<RecipientValues | null>(
     null,
   )
+  const [pendingDelete, setPendingDelete] = useState<Recipient | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const selected = directory.recipients.find(
     (recipient) => recipient.id === selectedId,
@@ -72,7 +73,7 @@ export function RecipientDirectory({
     : []
 
   const apply = () => {
-    if (!selected) return
+    if (!selected || !directory.detectedBuyer) return
     applyUpdate((current) => {
       const next = structuredClone(current)
       const identityChanged = recipientKeys.some(
@@ -83,6 +84,9 @@ export function RecipientDirectory({
         const detected = directory.detectedBuyer?.[key]
         const unresolvedSource =
           detected?.status === 'missing' && detected.source
+        const currentUnresolved =
+          field.status === 'missing' &&
+          Boolean(field.source || field.alternatives?.length)
         const latestEvidence =
           detected &&
           (detected.status === 'extracted' ||
@@ -120,10 +124,12 @@ export function RecipientDirectory({
           (!evidence || evidence.value === selected[key]) &&
           !newEvidence &&
           !detected?.alternatives?.length &&
-          !unresolvedSource
+          !unresolvedSource &&
+          !currentUnresolved
         )
           continue
         const edited = editDraftField(field, selected[key])
+        if (currentUnresolved) edited.reviewRequired = true
         if (
           field.competingEvidence &&
           latestEvidence &&
@@ -238,7 +244,7 @@ export function RecipientDirectory({
           type="button"
           size="sm"
           variant="outline"
-          disabled={!selected || directory.busy}
+          disabled={!selected || directory.busy || !directory.detectedBuyer}
           onClick={apply}
         >
           Auswahl übernehmen
@@ -248,7 +254,11 @@ export function RecipientDirectory({
           size="sm"
           variant="outline"
           disabled={!selected || directory.busy}
-          onClick={() => setConfirming('delete')}
+          onClick={() => {
+            if (!selected) return
+            setPendingDelete({ ...selected })
+            setConfirming('delete')
+          }}
         >
           Auswahl löschen
         </Button>
@@ -322,11 +332,11 @@ export function RecipientDirectory({
           </Button>
         </div>
       )}
-      {confirming === 'delete' && selected && (
+      {confirming === 'delete' && pendingDelete && (
         <div>
           <p>
-            Gespeicherten Empfänger löschen? Die offene Rechnung bleibt
-            unverändert.
+            Gespeicherten Empfänger {description(pendingDelete)} löschen? Die
+            offene Rechnung bleibt unverändert.
           </p>
           <Button
             type="button"
@@ -334,8 +344,14 @@ export function RecipientDirectory({
             disabled={directory.busy}
             onClick={() => {
               void (async () => {
-                const removed = await directory.onDelete(selected.id)
-                if (!removed) return
+                const removed = await directory.onDelete(pendingDelete)
+                if (!removed) {
+                  setConfirming(null)
+                  setMessage(
+                    'Das Verzeichnis wurde geändert. Bitte den Empfänger erneut auswählen.',
+                  )
+                  return
+                }
                 setSelectedId('')
                 setConfirming(null)
                 setMessage('Empfänger aus dem Verzeichnis entfernt.')

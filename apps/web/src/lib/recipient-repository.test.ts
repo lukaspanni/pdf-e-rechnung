@@ -44,7 +44,8 @@ describe('IndexedDB recipient repository', () => {
     ])
     expect(a).toEqual([recipient])
     expect(b).toEqual([recipient])
-    await deleteRecipient(first, recipient.id)
+    const snapshot = (await listRecipients(first))[0]!
+    expect(await deleteRecipient(first, snapshot)).toBe(true)
     expect(await listRecipients(second)).toEqual([])
   })
 
@@ -69,7 +70,7 @@ describe('IndexedDB recipient repository', () => {
       code: 'collision',
     })
     expect(await listRecipients(db)).toMatchObject([{ street: 'Alt 2' }])
-    await deleteRecipient(db, recipient.id)
+    expect(await deleteRecipient(db, (await listRecipients(db))[0]!)).toBe(true)
     expect(await importSelectedRecipients(db, [recipient])).toEqual([recipient])
   })
 
@@ -85,8 +86,50 @@ describe('IndexedDB recipient repository', () => {
     ).toHaveLength(1)
     expect(await listRecipients(a)).toHaveLength(1)
     await addRecipient(b, { ...recipient, id: 'branch', street: 'Musterweg 2' })
-    await deleteRecipient(a, 'one')
+    const snapshot = (await listRecipients(a)).find(
+      (item) => item.id === 'one',
+    )!
+    expect(await deleteRecipient(a, snapshot)).toBe(true)
     expect(await listRecipients(b)).toMatchObject([{ id: 'branch' }])
+  })
+
+  it('does not delete a reimported record with the same id and values using a stale confirmation', async () => {
+    const first = await open()
+    const second = await open()
+    await importSelectedRecipients(first, [recipient])
+    const oldSnapshot = (await listRecipients(first))[0]!
+    expect(
+      await deleteRecipient(second, (await listRecipients(second))[0]!),
+    ).toBe(true)
+    await importSelectedRecipients(second, [recipient])
+    expect(await deleteRecipient(first, oldSnapshot)).toBe(false)
+    expect(await listRecipients(second)).toMatchObject([recipient])
+  })
+
+  it('upgrades version 2 without dropping recipients and rejects older connections', async () => {
+    const request = indexedDB.open('pdf-e-rechnung', 2)
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore('metadata')
+      request.result.createObjectStore('recipients', { keyPath: 'id' })
+      request.result.createObjectStore('lineItems', { keyPath: 'id' })
+      request.transaction!.objectStore('recipients').add(recipient)
+    }
+    const old = await new Promise<IDBDatabase>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    old.onversionchange = () => old.close()
+    const upgraded = await open()
+    const snapshots = await listRecipients(upgraded)
+    expect(snapshots).toMatchObject([recipient])
+    expect(snapshots[0]?.revision).toBeTruthy()
+    const obsolete = indexedDB.open('pdf-e-rechnung', 2)
+    await expect(
+      new Promise((resolve, reject) => {
+        obsolete.onsuccess = () => resolve(obsolete.result)
+        obsolete.onerror = () => reject(obsolete.error)
+      }),
+    ).rejects.toMatchObject({ name: 'VersionError' })
   })
 
   it('does not commit queued writes after a thrown work callback or abort', async () => {
@@ -115,7 +158,7 @@ describe('IndexedDB recipient repository', () => {
     const listener = vi.fn()
     const db = await openAppDatabase({ onVersionChange: listener })
     databases.push(db)
-    const upgrade = indexedDB.open('pdf-e-rechnung', 3)
+    const upgrade = indexedDB.open('pdf-e-rechnung', 4)
     await new Promise<void>((resolve, reject) => {
       upgrade.onsuccess = () => {
         upgrade.result.close()
@@ -141,7 +184,7 @@ describe('IndexedDB recipient repository', () => {
     const original = indexedDB.open.bind(indexedDB)
     const spy = vi
       .spyOn(indexedDB, 'open')
-      .mockImplementation((name) => original(name, 2))
+      .mockImplementation((name) => original(name, 3))
     await expect(openAppDatabase()).rejects.toMatchObject({ code: 'blocked' })
     old.close()
     spy.mockRestore()

@@ -79,7 +79,10 @@ describe('recipient PDF detection lifecycle', () => {
       onboardingKey,
       JSON.stringify({ version: onboardingVersion, result: 'completed' }),
     )
-    vi.stubGlobal('confirm', vi.fn(() => true))
+    vi.stubGlobal(
+      'confirm',
+      vi.fn(() => true),
+    )
     localStorage.setItem(
       'pdf-e-rechnung.recipient-companies.v1',
       JSON.stringify({ version: 1, recipients: [recipient] }),
@@ -157,5 +160,73 @@ describe('recipient PDF detection lifecycle', () => {
       expect(screen.getByText(/Abweichend: Straße/)).toBeInTheDocument(),
     )
     expect(screen.getByLabelText('Gespeicherter Empfänger')).toHaveValue('')
+  })
+
+  it('prevents applying a recipient during a retry and retains country review after it finishes', async () => {
+    const user = userEvent.setup()
+    const result = await extraction('Musterweg 1')
+    result.draft.buyer.countryCode = {
+      status: 'missing',
+      alternatives: [
+        {
+          value: 'DE',
+          source: {
+            page: 1,
+            sourceText: 'Deutschland',
+            sourceItemIds: ['country'],
+          },
+        },
+        {
+          value: 'AT',
+          source: {
+            page: 1,
+            sourceText: 'Österreich',
+            sourceItemIds: ['country2'],
+          },
+        },
+      ],
+    }
+    let finish!: (value: typeof result) => void
+    const pending = new Promise<typeof result>((resolve) => {
+      finish = resolve
+    })
+    vi.mocked(runInvoiceExtraction)
+      .mockResolvedValueOnce(result)
+      .mockReturnValueOnce(pending)
+    const { container } = render(<Home />)
+    await user.upload(
+      screen.getByLabelText('PDF-Datei'),
+      new File(['pdf'], 'one.pdf', { type: 'application/pdf' }),
+    )
+    await screen.findByText(/Vergleich unvollständig/)
+    await user.selectOptions(
+      screen.getByLabelText('Gespeicherter Empfänger'),
+      'one',
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Erkennung erneut ausführen' }),
+    )
+    expect(
+      screen.getByRole('button', { name: 'Auswahl übernehmen' }),
+    ).toBeDisabled()
+    expect(
+      screen.getByRole('button', { name: 'ZUGFeRD herunterladen' }),
+    ).toBeDisabled()
+    finish(result)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Auswahl übernehmen' }),
+      ).toBeEnabled(),
+    )
+    await user.click(screen.getByRole('button', { name: 'Auswahl übernehmen' }))
+    expect(container.querySelector('#invoice-buyer-countryCode')).toHaveValue(
+      'DE',
+    )
+    expect(
+      container.querySelector('#invoice-buyer-countryCode-confirm'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'ZUGFeRD herunterladen' }),
+    ).toBeDisabled()
   })
 })

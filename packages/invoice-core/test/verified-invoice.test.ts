@@ -88,6 +88,23 @@ describe('verifyInvoiceDraft', () => {
     expect(() => verifyInvoiceDraft(withPaymentReview(draft))).not.toThrow()
   })
 
+  it('blocks an otherwise exportable buyer until its review requirement is confirmed', () => {
+    const draft = reviewedProfileDraft()
+    for (const field of [
+      ...Object.values(draft.seller),
+      draft.payment.iban,
+      draft.payment.bic,
+    ])
+      if (field) delete field.origin
+    expect(() => verifyInvoiceDraft(withPaymentReview(draft))).not.toThrow()
+    draft.buyer.countryCode.reviewRequired = true
+    expect(() => verifyInvoiceDraft(withPaymentReview(draft))).toThrow(
+      'Angaben müssen erneut geprüft werden.',
+    )
+    draft.buyer.countryCode = confirmDraftField(draft.buyer.countryCode)
+    expect(() => verifyInvoiceDraft(withPaymentReview(draft))).not.toThrow()
+  })
+
   it('requires actual terms or a date for positive payable without breaking legacy parsing', () => {
     const draft = reviewedProfileDraft()
     draft.dueDate = { status: 'missing' }

@@ -53,8 +53,10 @@ function Editor({
           setRecipients((current) => [...current, recipient])
           return Promise.resolve(true)
         },
-        onDelete: (id) => {
-          setRecipients((current) => current.filter((entry) => entry.id !== id))
+        onDelete: (recipient) => {
+          setRecipients((current) =>
+            current.filter((entry) => entry.id !== recipient.id),
+          )
           return Promise.resolve(true)
         },
         onImportLegacy: () => Promise.resolve(true),
@@ -64,6 +66,91 @@ function Editor({
 }
 
 describe('recipient directory controls', () => {
+  it('confirms deletion of the shown snapshot even if the list refreshes', async () => {
+    const user = userEvent.setup()
+    const original = { ...record, revision: 'old' }
+    const replacement = { ...record, name: 'Neue GmbH', revision: 'new' }
+    const onDelete = vi.fn().mockResolvedValue(false)
+    const draft = createInvoiceDraft()
+    const directory = {
+      recipients: [original],
+      detectedBuyer: draft.buyer,
+      problem: null,
+      busy: false,
+      legacy: { kind: 'none' as const, revision: 0 },
+      legacyChanged: false,
+      legacyAvailable: true,
+      onAdd: vi.fn(),
+      onDelete,
+      onImportLegacy: vi.fn(),
+    }
+    const { rerender } = render(
+      <RecipientDirectory
+        draft={draft}
+        applyUpdate={vi.fn()}
+        directory={directory}
+      />,
+    )
+    await user.selectOptions(
+      screen.getByLabelText('Gespeicherter Empfänger'),
+      'one',
+    )
+    await user.click(screen.getByRole('button', { name: 'Auswahl löschen' }))
+    rerender(
+      <RecipientDirectory
+        draft={draft}
+        applyUpdate={vi.fn()}
+        directory={{ ...directory, recipients: [replacement] }}
+      />,
+    )
+    expect(
+      screen.getByText(/Gespeicherten Empfänger Fiktiv GmbH/),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Löschen bestätigen' }))
+    expect(onDelete).toHaveBeenCalledWith(original)
+    expect(
+      await screen.findByText(/Verzeichnis wurde geändert/),
+    ).toBeInTheDocument()
+  })
+  it('requires review for alternatives retained in the current draft even if absent from the latest detection', async () => {
+    const user = userEvent.setup()
+    const draft = createInvoiceDraft()
+    draft.buyer.countryCode = {
+      status: 'missing',
+      alternatives: [
+        {
+          value: 'AT',
+          source: {
+            page: 1,
+            sourceText: 'Österreich',
+            sourceItemIds: ['country'],
+          },
+        },
+      ],
+    }
+    const detectedBuyer = createInvoiceDraft().buyer
+    const onUpdate = vi.fn()
+    render(
+      <Editor
+        initial={draft}
+        detectedBuyer={detectedBuyer}
+        onUpdate={onUpdate}
+      />,
+    )
+    await user.selectOptions(
+      screen.getByLabelText('Gespeicherter Empfänger'),
+      'one',
+    )
+    await user.click(screen.getByRole('button', { name: 'Auswahl übernehmen' }))
+    const next = onUpdate.mock.lastCall?.[0] as InvoiceDraft
+    expect(next.buyer.countryCode).toMatchObject({
+      reviewRequired: true,
+      alternatives: draft.buyer.countryCode.alternatives,
+    })
+    expect(() => verifyInvoiceDraft(next)).toThrow(
+      'Angaben müssen erneut geprüft werden.',
+    )
+  })
   it('requires explicit review of matching unconfirmed PDF evidence and retained VAT', async () => {
     const user = userEvent.setup()
     const draft = createInvoiceDraft()

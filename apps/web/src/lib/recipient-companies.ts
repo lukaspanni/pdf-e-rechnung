@@ -10,7 +10,8 @@ export const recipientKeys = [
 ] as const
 export type RecipientKey = (typeof recipientKeys)[number]
 export type RecipientValues = Record<RecipientKey, string>
-export type Recipient = RecipientValues & { id: string }
+/** revision is an in-memory snapshot token, never part of a recipient record. */
+export type Recipient = RecipientValues & { id: string; revision?: string }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
