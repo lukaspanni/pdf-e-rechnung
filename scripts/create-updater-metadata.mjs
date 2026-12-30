@@ -82,11 +82,38 @@ function uploadedInstaller({
   } catch {
     throw new Error('Invalid uploaded installer URL')
   }
+  let releaseIdentifier = `v${version}`
+  if (expectedDraft) {
+    let draftUrl
+    let draftParts
+    try {
+      draftUrl = new URL(release.url)
+      draftParts = draftUrl.pathname.split('/').slice(1).map(decodeURIComponent)
+    } catch {
+      throw new Error('Invalid draft release URL')
+    }
+    const prefix = [...repo.split('/'), 'releases', 'tag']
+    if (
+      draftUrl.protocol !== 'https:' ||
+      draftUrl.host !== 'github.com' ||
+      draftUrl.username ||
+      draftUrl.password ||
+      draftUrl.search ||
+      draftUrl.hash ||
+      draftParts.length !== prefix.length + 1 ||
+      prefix.some((part, index) => part !== draftParts[index]) ||
+      !/^(?:untagged-[0-9a-f]+|v[\w.+-]+)$/.test(draftParts.at(-1))
+    )
+      throw new Error('Draft release URL does not match its repository')
+    releaseIdentifier = draftParts.at(-1)
+    if (releaseIdentifier.startsWith('v') && releaseIdentifier !== `v${version}`)
+      throw new Error('Draft release URL does not match its tag')
+  }
   const expected = [
     ...repo.split('/'),
     'releases',
     'download',
-    `v${version}`,
+    releaseIdentifier,
     asset.name,
   ]
   if (
@@ -207,7 +234,8 @@ if (
       windowsDir: 'release-assets',
       expectedDraft: process.argv[3] === 'draft',
     })
-    await writeFile('latest.json', JSON.stringify(metadata, null, 2) + '\n')
+    if (process.argv[3] === 'published')
+      await writeFile('latest.json', JSON.stringify(metadata, null, 2) + '\n')
   } else {
     throw new Error(
       'Expected --verify-and-stage or <release.json> <draft|published>',
