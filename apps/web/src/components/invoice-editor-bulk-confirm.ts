@@ -317,6 +317,7 @@ function eligibleBulkConfirmationPathSet({
 
     if (
       !fieldNeedsReview(path, field) ||
+      field.reviewRequired ||
       !hasValue(field.value) ||
       field.origin === 'settings-profile' ||
       requiresIndividualCountryReview(path, field) ||
