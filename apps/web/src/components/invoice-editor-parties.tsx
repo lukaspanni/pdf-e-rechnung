@@ -5,6 +5,8 @@ import {
 } from '@app/invoice-core'
 import { Field, Section } from './invoice-editor-field'
 import { useSellerProfileSaveAction } from './invoice-editor-seller-profile-save'
+import { RecipientDirectory } from './recipient-directory'
+import type { RecipientDirectoryProps } from './recipient-directory'
 import type { InvoiceDraft, SellerProfile } from '@app/invoice-core'
 import type {
   ApplyInvoiceUpdate,
@@ -34,6 +36,7 @@ export function InvoiceParties({
   chooseAlternative,
   getBulkConfirmationControl,
   onSaveSellerProfile,
+  recipientDirectory,
 }: {
   draft: InvoiceDraft
   sellerProfile: SellerProfile
@@ -43,6 +46,7 @@ export function InvoiceParties({
   chooseAlternative: (path: string, index: number) => void
   getBulkConfirmationControl: GetBulkConfirmationControl
   onSaveSellerProfile?: SaveSellerProfile
+  recipientDirectory?: RecipientDirectoryProps | undefined
 }) {
   const { updateSeller, action: sellerProfileSaveAction } =
     useSellerProfileSaveAction({
@@ -196,6 +200,13 @@ export function InvoiceParties({
         columns={1}
         bulkConfirm={getBulkConfirmationControl('buyer')}
       >
+        {recipientDirectory && (
+          <RecipientDirectory
+            draft={draft}
+            applyUpdate={applyUpdate}
+            directory={recipientDirectory}
+          />
+        )}
         <Field
           label="Name"
           {...bind('buyer.name', draft.buyer.name)}
@@ -231,6 +242,16 @@ export function InvoiceParties({
         />
         <p className="text-xs font-normal text-stone-600">
           Land bitte mit dem Beleg abgleichen.
+        </p>
+        <Field
+          label="Umsatzsteuer-ID des Empfängers"
+          {...bind('buyer.vatId', draft.buyer.vatId ?? { status: 'missing' })}
+          onChange={(v) => update('buyer.vatId', v)}
+          inline
+        />
+        <p className="text-xs font-normal text-stone-700">
+          Die Umsatzsteuer-ID des Empfängers wird nur bei Reverse Charge
+          exportiert.
         </p>
       </Section>
     </>

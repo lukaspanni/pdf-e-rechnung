@@ -5,7 +5,7 @@ import { useInvoiceExport } from './-use-invoice-export'
 import { reconcileRecoveredDraft } from './-reconcile-recovered-draft'
 import { useSellerProfileSave } from './-use-seller-profile-save'
 import { useUnsavedReviewWarning } from './-use-unsaved-review-warning'
-import type { InvoiceDraft } from '@app/invoice-core'
+import type { DraftParty, InvoiceDraft } from '@app/invoice-core'
 import type { DocumentModel } from '@app/pdf-core'
 import type { PdfViewerController } from '@/lib/pdf-source'
 import type { ExtractionSettings } from '@/lib/extraction-settings'
@@ -51,6 +51,7 @@ export function useReviewSession({
   const [viewerError, setViewerError] = useState(false)
   const [viewerAttempt, setViewerAttempt] = useState(0)
   const [draft, setDraft] = useState<InvoiceDraft | null>(null)
+  const [detectedBuyer, setDetectedBuyer] = useState<DraftParty | null>(null)
   useUnsavedReviewWarning(draft !== null)
   const draftRef = useRef(draft)
   draftRef.current = draft
@@ -175,6 +176,7 @@ export function useReviewSession({
     invalidateExport()
     setExtracting(true)
     setExtractionError(false)
+    setDetectedBuyer(null)
     void (async () => {
       try {
         const result = await runInvoiceExtraction(loadedDocument, {
@@ -184,6 +186,7 @@ export function useReviewSession({
           setExtractionError(true)
         } else if (isCurrent() && result.draft) {
           const extracted = result.draft
+          setDetectedBuyer(structuredClone(extracted.buyer))
           latestExtraction.current = extracted
           const today = localCalendarDate(new Date())
           setDraft((current) =>
@@ -270,6 +273,7 @@ export function useReviewSession({
               JSON.stringify(latest.invoiceNumberPatterns)
             ) {
               extractionGeneration.current += 1
+              setDetectedBuyer(null)
               if (activeFileRef.current) setExtracting(true)
             }
             settingsRef.current = latest
@@ -297,6 +301,7 @@ export function useReviewSession({
           JSON.stringify(next.invoiceNumberPatterns)
         if (patternsChanged) {
           extractionGeneration.current += 1
+          setDetectedBuyer(null)
           if (activeFileRef.current) setExtracting(true)
         }
         const normalized = {
@@ -352,6 +357,7 @@ export function useReviewSession({
     activeFileGeneration.current += 1
     setFileGeneration(activeFileGeneration.current)
     extractionGeneration.current += 1
+    setDetectedBuyer(null)
     latestExtraction.current = null
     activeFileRef.current = null
     const validationError = validatePdfFile(candidate)
@@ -399,6 +405,7 @@ export function useReviewSession({
   const retryExtraction = (invalidate = false) => {
     if (invalidate) invalidateExport()
     extractionGeneration.current += 1
+    setDetectedBuyer(null)
     setExtracting(true)
     setExtractionRun((run) => run + 1)
   }
@@ -435,6 +442,7 @@ export function useReviewSession({
     viewerError,
     viewerAttempt,
     draft,
+    detectedBuyer,
     settings,
     settingsProblem,
     pdfaCapability,

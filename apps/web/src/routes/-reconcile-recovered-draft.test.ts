@@ -50,4 +50,27 @@ describe('reconcileRecoveredDraft', () => {
       reconcileRecoveredDraft(extracted, recovered, defaultExtractionSettings),
     ).toBeNull()
   })
+
+  it('retains the saved buyer review requirement when fresh evidence matches', () => {
+    const extracted = createInvoiceDraft()
+    const recovered = createInvoiceDraft()
+    const identity = `sha256:${'a'.repeat(64)}`
+    extracted.documentIdentity = extracted.sourcePdfIdentity = identity
+    recovered.documentIdentity = recovered.sourcePdfIdentity = identity
+    extracted.buyer.name = { status: 'extracted', value: 'Buyer' }
+    recovered.buyer.name = {
+      status: 'user-edited',
+      value: 'Buyer',
+      reviewRequired: true,
+    }
+    const result = reconcileRecoveredDraft(
+      extracted,
+      recovered,
+      defaultExtractionSettings,
+    )
+    expect(result?.buyer.name).toMatchObject({
+      value: 'Buyer',
+      reviewRequired: true,
+    })
+  })
 })

@@ -13,6 +13,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { SettingsDialog } from '@/components/settings-dialog'
 import { Onboarding } from '@/components/onboarding'
 import { eInvoiceGenerator } from '@/lib/configured-einvoice-generator'
+import { useRecipientDirectory } from '@/lib/use-recipient-directory'
 import {
   ResizableHandle,
   ResizablePanel,
@@ -37,6 +38,7 @@ export function Home({
     viewerError,
     viewerAttempt,
     draft,
+    detectedBuyer,
     settings,
     settingsProblem,
     pdfaCapability,
@@ -61,6 +63,7 @@ export function Home({
     changeDraft,
     updateDraft,
   } = useReviewSession({ generator, loadCapability })
+  const directoryState = useRecipientDirectory()
 
   function dropFile(event: DragEvent<HTMLDivElement>) {
     event.preventDefault()
@@ -267,6 +270,13 @@ export function Home({
                             onUpdate={updateDraft}
                             sellerProfile={settings.sellerProfile ?? {}}
                             onSaveSellerProfile={saveSellerProfile}
+                            recipientDirectory={{
+                              ...directoryState,
+                              detectedBuyer,
+                              onAdd: directoryState.add,
+                              onDelete: directoryState.remove,
+                              onImportLegacy: directoryState.importLegacy,
+                            }}
                             viewerController={viewerRef.current}
                             canGenerate={Boolean(verifiedInvoice)}
                             generating={exporting}
