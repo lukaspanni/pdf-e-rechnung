@@ -57,9 +57,10 @@ test('uses GitHub uploaded asset URL rather than the local filename', async () =
     const special = structuredClone(release)
     special.tagName = 'v1.0.0+build.1'
     special.isDraft = true
+    special.url = 'https://github.com/owner/repo/releases/tag/untagged-3934aa8b5002773513b6'
     special.assets[0].name = 'Invoice & €-setup.exe'
     special.assets[0].url =
-      'https://github.com/owner/repo/releases/download/v1.0.0%2Bbuild.1/Invoice%20%26%20%E2%82%AC-setup.exe'
+      'https://github.com/owner/repo/releases/download/untagged-3934aa8b5002773513b6/Invoice%20%26%20%E2%82%AC-setup.exe'
     const specialMetadata = await createUpdaterMetadata({
       version: '1.0.0+build.1',
       repo: 'owner/repo',
@@ -73,6 +74,23 @@ test('uses GitHub uploaded asset URL rather than the local filename', async () =
       specialMetadata.platforms['windows-x86_64'].url,
       special.assets[0].url,
     )
+    for (const bad of [
+      { ...special, url: 'https://evil.example/owner/repo/releases/tag/untagged-3934aa8b5002773513b6' },
+      { ...special, url: 'https://github.com/owner/repo/releases/tag/untagged-other' },
+      { ...special, url: 'https://github.com/owner/repo/releases/tag/untagged-1234' },
+      { ...special, url: 'https://github.com/owner/repo/releases/tag/v9.0.0' },
+      { ...special, url: `${special.url}?redirect=elsewhere` },
+    ]) {
+      await assert.rejects(createUpdaterMetadata({
+        version: '1.0.0+build.1',
+        repo: 'owner/repo',
+        publicKey: 'key',
+        windowsDir,
+        release: bad,
+        expectedDraft: true,
+        verify: async () => {},
+      }))
+    }
     const options = {
       version: '1.0.0-alpha.1',
       repo: 'owner/repo',
@@ -219,10 +237,11 @@ test('CLI stages special filenames and uses the actual uploaded URL, failing clo
     const release = {
       tagName: `v${version}`,
       isDraft: true,
+      url: 'https://github.com/owner/repo/releases/tag/untagged-3934aa8b5002773513b6',
       assets: [
         {
           name: `PDF.E-Rechnung_${version}_x64-setup.exe`,
-          url: `https://github.com/owner/repo/releases/download/v${version}/PDF.E-Rechnung_${version}_x64-setup.exe`,
+          url: `https://github.com/owner/repo/releases/download/untagged-3934aa8b5002773513b6/PDF.E-Rechnung_${version}_x64-setup.exe`,
           state: 'uploaded',
           digest: `sha256:${createHash('sha256').update('artifact').digest('hex')}`,
           size: 8,
@@ -234,7 +253,9 @@ test('CLI stages special filenames and uses the actual uploaded URL, failing clo
     await writeRelease()
     const draft = run('release.json', 'draft')
     assert.equal(draft.status, 0, draft.stderr)
+    await assert.rejects(readFile(join(dir, 'latest.json'), 'utf8'), /ENOENT/)
     release.isDraft = false
+    release.assets[0].url = `https://github.com/owner/repo/releases/download/v${version}/${release.assets[0].name}`
     await writeRelease()
     const published = run('release.json', 'published')
     assert.equal(published.status, 0, published.stderr)
