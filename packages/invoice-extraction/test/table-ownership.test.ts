@@ -42,7 +42,7 @@ const position = [
 ]
 
 describe('bounded table ownership', () => {
-  it('retains reviewed prefix evidence on rerun', async () => {
+  it('retains reviewed headed evidence on rerun without inventing prefix rows', async () => {
     const document = {
       pages: [{ number: 1, textItems: [...prefix, ...profile] }],
     }
@@ -53,11 +53,11 @@ describe('bounded table ownership', () => {
       'Reviewed work',
     )
     const rerun = await runInvoiceExtraction(document, { existingDraft: draft })
-    expect(rerun.draft!.lines).toHaveLength(3)
+    expect(rerun.draft!.lines).toHaveLength(1)
     expect(rerun.draft!.lines[0]!.description).toMatchObject({
       value: 'Reviewed work',
       status: 'user-edited',
-      source: { sourceItemIds: ['d1'] },
+      source: { sourceItemIds: ['d3'] },
     })
   })
 
@@ -65,7 +65,7 @@ describe('bounded table ownership', () => {
     ['profile', profile],
     ['position', position],
   ])(
-    'extracts a headerless prefix before a %s table once, in source order',
+    'does not infer item-like unowned rows before a %s table',
     async (_kind, headed) => {
       const document = {
         pages: [{ number: 1, textItems: [...prefix, ...headed] }],
@@ -73,13 +73,9 @@ describe('bounded table ownership', () => {
       const result = await runInvoiceExtraction(document)
       expect(
         result.candidates.lines.map((line) => line.value.description),
-      ).toEqual(['First work', 'Second work', 'Third work'])
+      ).toEqual(['Third work'])
       expect(result.candidates.lines.map((line) => line.sourceItemIds)).toEqual(
-        [
-          ['d1', 'a1'],
-          ['d2', 'a2'],
-          expect.arrayContaining([headed.at(-1)!.id]),
-        ],
+        [expect.arrayContaining([headed.at(-1)!.id])],
       )
       expect(
         extractTableLines(createExtractionContext(document), {
@@ -88,6 +84,77 @@ describe('bounded table ownership', () => {
       ).toEqual(['Third work'])
     },
   )
+
+  it.each([
+    ['profile', profile],
+    ['position', position],
+  ])(
+    'does not turn balances or payments before a %s table into items',
+    async (_kind, headed) => {
+      const balance = [
+        cell('balance', 'Previous balance', 20, 780, 80),
+        cell('balance-value', '125.00', 400, 780),
+        cell('payment', 'Payment received', 20, 760, 80),
+        cell('payment-value', '75.00', 400, 760),
+      ]
+      for (const leading of [[], [cell('page-label', 'Page 1', 20, 800, 50)]]) {
+        for (const summary of [
+          [],
+          [
+            cell('summary', 'Nettosumme', 20, 740, 80),
+            cell('summary-value', '50.00', 400, 740),
+          ],
+        ]) {
+          for (const trailingPages of [
+            [],
+            [
+              {
+                number: 2,
+                textItems: [cell('other', 'Unrelated page', 20, 700, 80)],
+              },
+            ],
+          ]) {
+            const result = await runInvoiceExtraction({
+              pages: [
+                {
+                  number: 1,
+                  textItems: [...leading, ...balance, ...summary, ...headed],
+                },
+                ...trailingPages,
+              ],
+            })
+            expect(
+              result.candidates.lines.map((line) => line.value.description),
+            ).toEqual(['Third work'])
+            expect(result.candidates.lines[0]!.sourceItemIds).not.toContain(
+              'balance',
+            )
+            expect(result.candidates.lines[0]!.sourceItemIds).not.toContain(
+              'payment',
+            )
+          }
+        }
+      }
+    },
+  )
+
+  it('keeps plausible item rows unowned even with a page label and unrelated page', async () => {
+    const result = await runInvoiceExtraction({
+      pages: [
+        {
+          number: 1,
+          textItems: [cell('label', 'Page 1', 20, 800), ...prefix, ...profile],
+        },
+        {
+          number: 2,
+          textItems: [cell('other', 'Unrelated page', 20, 700, 80)],
+        },
+      ],
+    })
+    expect(
+      result.candidates.lines.map((line) => line.value.description),
+    ).toEqual(['Third work'])
+  })
 
   it('does not infer rows after a section boundary or join them to a prefix', async () => {
     const result = await runInvoiceExtraction({

@@ -1,11 +1,6 @@
 import { hasSectionLabel } from './table-sections'
-import { extractHeaderlessRows } from './headerless-lines'
 import type { ExtractionContext, ExtractionLine } from './context'
-import type {
-  ExtractedLine,
-  ExtractedValue,
-  LineItemExtractionOptions,
-} from './line-items'
+import type { ExtractedLine, ExtractedValue } from './line-items'
 
 export type TableInterval = {
   page: number
@@ -14,8 +9,9 @@ export type TableInterval = {
 }
 
 /**
- * Partition a page in reading order. Once a section ends a table, subsequent
- * unheaded material is unknown: it may be a summary rather than positions.
+ * Characterize a page in reading order. "Unowned" means only that no known
+ * table claims the lines; it does not establish that they are invoice items.
+ * Once a section ends a table, subsequent unheaded material is unknown.
  */
 export function tableIntervals(
   page: number,
@@ -37,30 +33,6 @@ export function tableIntervals(
     else intervals.push({ page, kind, lines: [line] })
   }
   return intervals
-}
-
-export function extractUnownedPrefix(
-  context: ExtractionContext,
-  options: LineItemExtractionOptions,
-  bestHeader: (line: ExtractionLine) => unknown,
-  positionOwned: ReadonlySet<string>,
-): Array<ExtractedValue<ExtractedLine>> {
-  if (options.includeHeaderless === false) return []
-  // On later pages a prefix may belong to an inherited table. Restrict the
-  // new inference to single-page documents so copies cannot be extracted
-  // asymmetrically while that ownership remains unknown.
-  if (context.pages.length !== 1) return []
-  const page = context.pages[0]
-  if (!page) return []
-  const intervals = tableIntervals(
-    page.number,
-    context.lines.filter((line) => line.page === page.number),
-    (line) => Boolean(bestHeader(line)),
-    positionOwned,
-  )
-  const prefix = intervals[0]
-  if (prefix?.kind !== 'unowned' || intervals[1]?.kind !== 'headed') return []
-  return extractHeaderlessRows(page, context, undefined, prefix.lines)
 }
 
 export function orderLines(

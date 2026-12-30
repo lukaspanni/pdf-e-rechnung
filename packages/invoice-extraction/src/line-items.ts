@@ -15,7 +15,7 @@ import {
   extractHeaderlessRows,
 } from './headerless-lines'
 import { defaultLineItemHeaderProfiles } from './table-profiles'
-import { extractUnownedPrefix, orderLines } from './table-ownership'
+import { orderLines } from './table-ownership'
 import {
   ambiguousArticleCodeText,
   articleCodeText,
@@ -411,21 +411,9 @@ export function extractTableLines(
       profiles,
       positionTables.pages,
     )
-    return orderLines(context, [
-      ...positionTables.lines,
-      ...rest,
-      ...extractUnownedPrefix(
-        context,
-        options,
-        bestHeader,
-        positionTables.consumed,
-      ),
-    ])
+    return orderLines(context, [...positionTables.lines, ...rest])
   }
-  return orderLines(context, [
-    ...extractProfileTables(context, options, profiles, new Set()),
-    ...extractUnownedPrefix(context, options, bestHeader, new Set()),
-  ])
+  return extractProfileTables(context, options, profiles, new Set())
 }
 
 function extractProfileTables(
