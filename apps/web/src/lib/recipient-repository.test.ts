@@ -49,6 +49,20 @@ describe('IndexedDB recipient repository', () => {
     expect(await listRecipients(second)).toEqual([])
   })
 
+  it('preserves padded IDs as exact keys for additions, imports, and deletion', async () => {
+    const db = await open()
+    const padded = { ...recipient, id: ' one ' }
+    await addRecipient(db, padded)
+    const first = (await listRecipients(db))[0]!
+    expect(first.id).toBe(' one ')
+    expect(await deleteRecipient(db, first)).toBe(true)
+    await importSelectedRecipients(db, [padded])
+    const imported = (await listRecipients(db))[0]!
+    expect(imported.id).toBe(' one ')
+    expect(await deleteRecipient(db, imported)).toBe(true)
+    expect(await listRecipients(db)).toEqual([])
+  })
+
   it('aborts invalid data and ID collisions without partial imports', async () => {
     const db = await open()
     await expect(

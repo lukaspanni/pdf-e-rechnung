@@ -312,13 +312,20 @@ export function useRecipientDirectory() {
       }
       return true
     } catch (error) {
+      if (
+        !(error instanceof RecipientStoreError) ||
+        (error.code !== 'collision' && error.code !== 'legacy-changed')
+      ) {
+        memory.current = true
+        setProblem(problemText(error))
+      }
       setLegacyProblem(
         error instanceof RecipientStoreError && error.code === 'collision'
           ? 'Der Import wurde abgebrochen: eine gespeicherte Kennung hat andere Angaben. Keine Einträge wurden überschrieben.'
           : error instanceof RecipientStoreError &&
               error.code === 'legacy-changed'
             ? 'Die alte Kopie wurde geändert. Bitte die Auswahl erneut prüfen.'
-            : 'Der Import ist fehlgeschlagen. Die Datenbank und die alte Kopie wurden nicht verändert.',
+            : 'Der Import konnte nicht bestätigt werden. Die alte Kopie wurde nicht verändert; bitte den Datenbankstand nach dem Neuladen prüfen.',
       )
       return false
     } finally {

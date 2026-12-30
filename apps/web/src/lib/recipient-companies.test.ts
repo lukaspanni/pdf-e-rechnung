@@ -46,6 +46,26 @@ describe('recipient directory', () => {
     expect(validRecipient({ ...recipient, countryCode: '' })).toBe(true)
   })
 
+  it('retains distinct padded legacy IDs without rewriting or merging them', () => {
+    const entries = [
+      { ...recipient, id: ' one ' },
+      { ...recipient, id: 'one', name: 'Andere GmbH' },
+    ]
+    expect(
+      parseLegacyRecipients(
+        JSON.stringify({ version: 1, recipients: entries }),
+      ),
+    ).toEqual(entries)
+    expect(
+      parseLegacyRecipients(
+        JSON.stringify({
+          version: 1,
+          recipients: [{ ...recipient, id: '  ' }],
+        }),
+      ),
+    ).toBeNull()
+  })
+
   it.each([
     '{',
     '{"version":2,"recipients":[]}',

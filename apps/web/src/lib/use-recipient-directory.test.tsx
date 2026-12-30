@@ -182,6 +182,66 @@ describe('recipient database state', () => {
     unmount()
   })
 
+  it('fails closed on import storage failure and keeps subsequent edits in memory', async () => {
+    const text = JSON.stringify({ version: 1, recipients: [existing] })
+    vi.stubGlobal('localStorage', { getItem: () => text })
+    const db = await openAppDatabase()
+    await importSelectedRecipients(db, [other])
+    const { result, unmount } = renderHook(() => useRecipientDirectory())
+    await waitFor(() => expect(result.current.busy).toBe(false))
+    vi.spyOn(repository, 'importSelectedRecipients').mockRejectedValueOnce(
+      new DatabaseError('quota'),
+    )
+    await act(async () => {
+      expect(
+        await result.current.importLegacy(
+          [existing.id],
+          result.current.legacy.revision,
+        ),
+      ).toBe(false)
+    })
+    expect(result.current.problem).toMatch(/nur in diesem Fenster/)
+    expect(result.current.legacyAvailable).toBe(false)
+    expect(result.current.recipients).toMatchObject([other])
+    await act(async () => {
+      expect(await result.current.add(existing)).toBe(true)
+    })
+    act(() => window.dispatchEvent(new Event('focus')))
+    expect(result.current.recipients).toMatchObject([other, existing])
+    expect(await listRecipients(db)).toMatchObject([other])
+    expect(text).toContain('Fiktiv GmbH')
+    db.close()
+    unmount()
+  })
+
+  it('leaves persistent storage usable after an import collision', async () => {
+    const text = JSON.stringify({ version: 1, recipients: [existing] })
+    vi.stubGlobal('localStorage', { getItem: () => text })
+    const db = await openAppDatabase()
+    await importSelectedRecipients(db, [{ ...existing, name: 'Andere GmbH' }])
+    const { result, unmount } = renderHook(() => useRecipientDirectory())
+    await waitFor(() => expect(result.current.busy).toBe(false))
+    await act(async () => {
+      expect(
+        await result.current.importLegacy(
+          [existing.id],
+          result.current.legacy.revision,
+        ),
+      ).toBe(false)
+    })
+    expect(result.current.problem).toMatch(/Kennung/)
+    expect(result.current.legacyAvailable).toBe(true)
+    await act(async () => {
+      expect(await result.current.add(other)).toBe(true)
+    })
+    expect(await listRecipients(db)).toMatchObject([
+      { ...existing, name: 'Andere GmbH' },
+      other,
+    ])
+    db.close()
+    unmount()
+  })
+
   it('never deletes a legacy copy if migration fails', async () => {
     const removeItem = vi.fn()
     vi.stubGlobal('localStorage', { getItem: () => '{', removeItem })
@@ -270,8 +330,13 @@ describe('recipient database state', () => {
     })
     expect(result.current.problem).toMatch(/Auswahl erneut prüfen/)
     expect(result.current.recipients).toEqual([])
+    expect(result.current.legacyAvailable).toBe(true)
     const db = await openAppDatabase()
     expect(await listRecipients(db)).toEqual([])
+    await act(async () => {
+      expect(await result.current.add(other)).toBe(true)
+    })
+    expect(await listRecipients(db)).toMatchObject([other])
     db.close()
     unmount()
   })
